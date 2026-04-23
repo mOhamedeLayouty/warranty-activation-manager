@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Warranty Activation Manager</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/">WAM</a>
+      <nav>
+        <a href="/admin">Admin</a>
+        <a href="/qr">QR</a>
+        <a href="/pdi">PDI</a>
+        <a href="/activate">Customer</a>
+        <a href="/auditor">Auditor</a>
+      </nav>
+    </header>
+
+    <main id="app"></main>
+
+    <template id="home-view">
+      <section class="hero">
+        <div>
+          <p class="eyebrow">Free-first MVP</p>
+          <h1>Customer self-service warranty activation</h1>
+          <p>
+            QR/PDI linking, Arabic-ready document capture, customer-initiated WhatsApp
+            verification, local OCR-first review, and auditor approval.
+          </p>
+          <div class="actions">
+            <a class="button primary" href="/activate">Start customer flow</a>
+            <a class="button" href="/admin">Open admin</a>
+          </div>
+        </div>
+      </section>
+    </template>
+
+    <template id="admin-view">
+      <section class="page-head">
+        <h1>Admin</h1>
+        <p>Upload car master data, monitor activations, and export operational data.</p>
+      </section>
+      <section class="grid two">
+        <div class="panel">
+          <h2>Import Car Data</h2>
+          <p class="hint">CSV headers: vin, engineNumber, brand, model, year, color, warrantyMonths, manualUrl, branch</p>
+          <textarea id="cars-csv" rows="8">vin,engineNumber,brand,model,year,color,warrantyMonths,manualUrl,branch
+TESTVIN001,ENG001,Chery,Tiggo 7,2026,White,36,/manuals/tiggo7.pdf,Cairo
+TESTVIN002,ENG002,Chery,Arrizo 5,2026,Silver,36,/manuals/arrizo5.pdf,Giza</textarea>
+          <div class="actions">
+            <button class="button primary" id="import-cars">Import cars</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h2>Webhook Simulator</h2>
+          <p class="hint">Use this to simulate the free WhatsApp inbound token while testing without Meta setup.</p>
+          <input id="sim-from" placeholder="Customer WhatsApp number, e.g. 201001234567" />
+          <input id="sim-text" placeholder="VERIFY WARRANTY 123456" />
+          <button class="button primary" id="simulate-whatsapp">Simulate inbound WhatsApp</button>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="section-title">
+          <h2>Cars</h2>
+          <div class="actions">
+            <a class="button" id="export-cars" href="/api/admin/export/cars.csv">Export cars</a>
+            <a class="button" id="export-activations" href="/api/admin/export/activations.csv">Export activations</a>
+            <button class="button" id="refresh-admin">Refresh</button>
+          </div>
+        </div>
+        <div id="cars-table" class="table"></div>
+      </section>
+      <section class="panel">
+        <h2>Activation Requests</h2>
+        <div id="activations-table" class="table"></div>
+      </section>
+    </template>
+
+    <template id="qr-view">
+      <section class="page-head">
+        <h1>QR Generator</h1>
+        <p>Generate secure QR tokens for printing. The token is linked to a VIN later by PDI.</p>
+      </section>
+      <section class="panel">
+        <label>Number of tokens</label>
+        <input id="qr-count" type="number" min="1" max="100" value="6" />
+        <button class="button primary" id="generate-qr">Generate tokens</button>
+      </section>
+      <section class="qr-grid" id="qr-list"></section>
+    </template>
+
+    <template id="pdi-view">
+      <section class="page-head">
+        <h1>PDI QR Linking</h1>
+        <p>Public route, protected in production by PDI login. Links printed QR token to uploaded VIN.</p>
+      </section>
+      <section class="panel narrow">
+        <label>PDI user</label>
+        <input id="pdi-user" value="pdi_user" />
+        <label>QR token</label>
+        <input id="pdi-token" placeholder="Paste token from QR URL" />
+        <button class="button" id="scan-pdi-qr">Scan QR with camera</button>
+        <label>Or upload QR image</label>
+        <input id="upload-pdi-qr" type="file" accept="image/png,image/jpeg" />
+        <label>VIN / chassis</label>
+        <input id="pdi-vin" placeholder="VIN/chassis already uploaded by admin" />
+        <button class="button primary" id="link-pdi">Link QR to VIN</button>
+        <pre id="pdi-result"></pre>
+      </section>
+    </template>
+
+    <template id="activate-view">
+      <section class="customer-hero">
+        <div class="pulse"></div>
+        <p class="eyebrow">Welcome</p>
+        <h1>Activate your warranty</h1>
+        <p>Confirm your car, scan documents, verify WhatsApp, and submit for approval.</p>
+      </section>
+      <section class="panel">
+        <h2>1. Find Your Car</h2>
+        <div class="form-grid">
+          <div>
+            <label>QR token</label>
+            <input id="customer-token" placeholder="Auto-filled from QR link if available" />
+            <button class="button" id="scan-customer-qr">Scan QR with camera</button>
+            <label>Or upload QR image</label>
+            <input id="upload-customer-qr" type="file" accept="image/png,image/jpeg" />
+          </div>
+          <div>
+            <label>VIN fallback</label>
+            <input id="customer-vin-lookup" placeholder="Use only if QR is missing" />
+          </div>
+        </div>
+        <button class="button primary" id="lookup-car">Verify car</button>
+        <div id="car-card"></div>
+      </section>
+      <section class="panel">
+        <h2>2. Customer Data</h2>
+        <div class="form-grid">
+          <input id="customer-name" placeholder="Full name" />
+          <input id="customer-phone" placeholder="WhatsApp phone number" />
+          <input id="customer-email" placeholder="Email optional" />
+        </div>
+      </section>
+      <section class="panel">
+        <h2>3. Scan Documents</h2>
+        <p class="hint">Use camera capture for the MVP. The app stores images locally and sends them to OCR/manual review.</p>
+        <div class="scanner">
+          <video id="camera" autoplay playsinline></video>
+          <canvas id="snapshot" hidden></canvas>
+          <div class="scan-frame"></div>
+        </div>
+        <div class="actions wrap">
+          <button class="button" data-doc="national_id_front">National ID front</button>
+          <button class="button" data-doc="national_id_back">National ID back</button>
+          <button class="button" data-doc="car_license_front">License front</button>
+          <button class="button" data-doc="car_license_back">License back</button>
+          <button class="button" data-doc="invoice">Invoice</button>
+        </div>
+        <div class="upload-fallback">
+          <label>Manual upload fallback</label>
+          <select id="upload-doc-type">
+            <option value="national_id_front">National ID front</option>
+            <option value="national_id_back">National ID back</option>
+            <option value="car_license_front">License front</option>
+            <option value="car_license_back">License back</option>
+            <option value="invoice">Invoice</option>
+          </select>
+          <input id="manual-doc-upload" type="file" accept="image/png,image/jpeg" />
+        </div>
+        <div id="doc-status" class="chips"></div>
+      </section>
+      <section class="panel">
+        <h2>4. Submit and Verify WhatsApp</h2>
+        <button class="button primary" id="submit-activation">Submit activation request</button>
+        <div id="activation-result"></div>
+      </section>
+    </template>
+
+    <template id="status-view">
+      <section class="page-head">
+        <h1>Activation Status</h1>
+        <p>Check WhatsApp verification, auditor decision, and approved downloads.</p>
+      </section>
+      <section class="panel narrow">
+        <label>Activation ID</label>
+        <input id="status-id" placeholder="act_..." />
+        <button class="button primary" id="check-status">Check status</button>
+        <div id="status-result"></div>
+      </section>
+    </template>
+
+    <template id="auditor-view">
+      <section class="page-head">
+        <h1>Auditor</h1>
+        <p>Compare scans, OCR output, and car data before final activation.</p>
+      </section>
+      <section class="panel">
+        <button class="button" id="refresh-auditor">Refresh</button>
+        <div id="auditor-list"></div>
+      </section>
+    </template>
+
+    <script src="/jsQR.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

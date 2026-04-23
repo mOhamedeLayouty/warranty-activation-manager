@@ -1,0 +1,17 @@
+{
+  "name": "warranty-activation-manager",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Customer self-service car warranty activation MVP with QR/PDI flow and free-first verification options.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4"
+  }
+}
