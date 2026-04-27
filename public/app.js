@@ -10,6 +10,7 @@ const state = {
   staffUsersData: null,
   securityModal: null,
   qrTokens: [],
+  qrDraftTokens: [],
   qrSelection: [],
   sessionSyncTimer: null,
   adminSidebarOpen: false,
@@ -1497,9 +1498,11 @@ async function bulkUpdateQrStatus(status) {
 
 function qrCard(qr, options = {}) {
   const manage = Boolean(options.manage);
+  const draft = Boolean(options.draft);
   const selected = state.qrSelection?.includes(qr.token);
   return `
     <article class="qr-card" data-qr-token="${qr.token}">
+      ${draft ? `<span class="chip">Draft</span>` : ""}
       ${manage ? `<label class="qr-select"><input type="checkbox" data-qr-select="${qr.token}" ${selected ? "checked" : ""}> Select</label>` : ""}
       ${qr.qrDataUrl ? `<img class="qr-image" src="${qr.qrDataUrl}" alt="QR code for ${qr.token}">` : `<div class="qr-box">QR<br>${qr.token.slice(-6)}</div>`}
       <div class="qr-card-head">
@@ -1513,9 +1516,11 @@ function qrCard(qr, options = {}) {
         <button class="button" data-copy-qr-token="${qr.token}">Copy token</button>
         <button class="button" data-copy-qr-url="${qr.url}">Copy URL</button>
         <button class="button" data-download-qr="${qr.token}">Download</button>
+        ${draft ? `
+          <button class="button primary" data-save-draft-qr="${qr.token}">Save printed</button>
+        ` : ""}
         ${manage ? `
           <button class="button" data-qr-status="printed" data-qr-token="${qr.token}">Printed</button>
-          <button class="button" data-qr-status="generated" data-qr-token="${qr.token}">Generated</button>
           <button class="button danger" data-qr-status="lost" data-qr-token="${qr.token}">Lost</button>
         ` : ""}
       </div>
@@ -1552,6 +1557,12 @@ function bindQrCardActions(root) {
       a.click();
     });
   });
+  root.querySelectorAll("[data-save-draft-qr]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const token = button.dataset.saveDraftQr;
+      await commitQrDrafts([token]);
+    });
+  });
   root.querySelectorAll("[data-qr-status]").forEach((button) => {
     button.addEventListener("click", async () => {
       await updateQrStatus(button.dataset.qrToken, button.dataset.qrStatus);
@@ -1573,18 +1584,42 @@ async function updateQrStatus(token, status) {
 }
 
 async function refreshQrGenerate() {
-  const tokens = await fetchQrTokens();
-  state.qrTokens = tokens;
+  const tokens = state.qrDraftTokens || [];
   const grid = document.querySelector("#qr-list");
   if (!grid) return;
-  grid.innerHTML = tokens.map((qr) => qrCard(qr)).join("");
+  grid.innerHTML = tokens.length ? tokens.map((qr) => qrCard(qr, { draft: true })).join("") : `
+    <div class="panel">
+      <p class="hint">No draft QR batch yet. Generate tokens to create a printable batch.</p>
+    </div>
+  `;
   bindQrCardActions(grid);
+}
+
+async function commitQrDrafts(tokens) {
+  const batch = Array.isArray(tokens) && tokens.length ? tokens : (state.qrDraftTokens || []).map((item) => item.token);
+  if (!batch.length) {
+    alert("Generate a QR batch first.");
+    return;
+  }
+  try {
+    const result = await api("/api/admin/qr/commit", {
+      method: "POST",
+      body: JSON.stringify({ tokens: batch }),
+    });
+    state.qrDraftTokens = [];
+    await refreshQrGenerate();
+    await refreshQrManage();
+    if (result.inserted) navigate("/qr/manage");
+  } catch (error) {
+    alert(error.message);
+  }
 }
 
 async function qrGenerateView() {
   if (!(await ensurePermission("qr.manage", "admin"))) return;
   renderTemplate("admin-view");
   if (!isMobileAdminShell()) closeAdminSidebar();
+  state.qrDraftTokens = [];
   bindAdminSidebar("/qr/new");
   renderAdminHead("QR operations", "QR Generator", "Generate secure QR tokens for printing. PDI links the token to a VIN later.", `
     <div class="actions wrap">
@@ -1607,18 +1642,21 @@ async function qrGenerateView() {
       <input id="qr-count" type="number" min="1" max="100" value="6" />
       <div class="actions wrap">
         <button class="button primary" id="generate-qr">Generate tokens</button>
+        <button class="button" id="commit-qr-batch">Save printed batch</button>
       </div>
     </section>
     <section class="qr-grid" id="qr-list"></section>
   `;
   document.querySelector("#generate-qr").addEventListener("click", async () => {
     const count = document.querySelector("#qr-count").value;
-    await api("/api/admin/qr/generate", {
+    const drafts = await api("/api/admin/qr/generate", {
       method: "POST",
       body: JSON.stringify({ count }),
     });
+    state.qrDraftTokens = drafts;
     await refreshQrGenerate();
   });
+  document.querySelector("#commit-qr-batch").addEventListener("click", () => commitQrDrafts());
   document.querySelector("#print-qr-sheet").addEventListener("click", () => window.print());
   document.querySelector("#rebase-qr").addEventListener("click", async () => {
     const publicBaseUrl = state.config?.publicBaseUrl || "";
@@ -1676,7 +1714,6 @@ async function qrManageView() {
         <input id="qr-search" placeholder="Search token or VIN" />
         <select id="qr-status-filter">
           <option value="">All statuses</option>
-          <option value="generated">Generated</option>
           <option value="printed">Printed</option>
           <option value="linked_to_vin">Linked to VIN</option>
           <option value="activated">Activated</option>
@@ -1689,7 +1726,6 @@ async function qrManageView() {
       </div>
       <div class="actions wrap">
         <button class="button" data-bulk-qr-status="printed">Mark printed</button>
-        <button class="button" data-bulk-qr-status="generated">Reset to generated</button>
         <button class="button danger" data-bulk-qr-status="lost">Mark lost</button>
         <button class="button danger" data-bulk-qr-status="replaced">Mark replaced</button>
       </div>

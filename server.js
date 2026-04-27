@@ -470,6 +470,7 @@ function normalizeDb(db) {
   normalized.settings.models ||= [];
   normalized.settings.staffRoles ||= {};
   normalized.settings.staffUsers ||= [];
+  normalized.qrTokens = normalized.qrTokens.filter(isStoredQrToken);
   for (const [role, fallbackKey] of Object.entries(STAFF_KEYS)) {
     const existingRole = normalized.settings.staffRoles[role] || {};
     normalized.settings.staffRoles[role] = makeStaffRoleRecord(
@@ -565,6 +566,14 @@ function publicPermissions() {
     permission,
     label,
   }));
+}
+
+function isStoredQrToken(qr) {
+  return Boolean(qr) && qr.status !== "draft" && qr.status !== "generated";
+}
+
+function storedQrTokens(db) {
+  return (db.qrTokens || []).filter(isStoredQrToken);
 }
 
 function roleHomePath(role) {
@@ -1774,35 +1783,64 @@ async function handleApi(req, res, url) {
         token,
         url,
         qrDataUrl: await QRCode.toDataURL(url, { margin: 1, width: 420 }),
-        status: "generated",
+        status: "draft",
         vin: "",
-        createdAt: nowIso(),
+        generatedAt: nowIso(),
       };
     }));
-    db.qrTokens.unshift(...generated);
-    log(db, "admin", "qr_generated", { count });
+    log(db, "admin", "qr_draft_generated", { count });
     await writeDb(db);
     return json(res, 200, generated);
   }
 
+  if (route === "/api/admin/qr/commit" && method === "POST") {
+    if (!requirePermission(req, res, db, "qr.manage")) return;
+    const payload = await readJson(req);
+    const tokens = Array.isArray(payload.tokens) ? payload.tokens.map((token) => String(token || "").trim()).filter(Boolean) : [];
+    if (!tokens.length) return json(res, 400, { error: "Select at least one QR token" });
+    const committed = [];
+    const now = nowIso();
+    for (const token of tokens) {
+      if (db.qrTokens.some((item) => item.token === token)) continue;
+      const url = publicTokenUrl(token);
+      committed.push({
+        id: uid("q_"),
+        token,
+        url,
+        qrDataUrl: await QRCode.toDataURL(url, { margin: 1, width: 420 }),
+        status: "printed",
+        vin: "",
+        createdAt: now,
+        printedAt: now,
+        updatedAt: now,
+      });
+    }
+    if (!committed.length) return json(res, 200, { inserted: 0, tokens: [] });
+    db.qrTokens.unshift(...committed);
+    log(db, "admin", "qr_batch_committed", { count: committed.length });
+    await writeDb(db);
+    return json(res, 200, { inserted: committed.length, tokens: committed.map((item) => item.token) });
+  }
+
   if (route === "/api/admin/qr" && method === "GET") {
     if (!requirePermission(req, res, db, "qr.view")) return;
-    return json(res, 200, db.qrTokens);
+    return json(res, 200, storedQrTokens(db));
   }
 
   if (route === "/api/admin/qr/rebase" && method === "POST") {
     if (!requirePermission(req, res, db, "qr.manage")) return;
     const payload = await readJson(req);
     const baseUrl = String(payload.publicBaseUrl || PUBLIC_BASE_URL).replace(/\/+$/, "");
-    for (const qr of db.qrTokens) {
+    const stored = storedQrTokens(db);
+    for (const qr of stored) {
       qr.url = `${baseUrl}/activate?t=${encodeURIComponent(qr.token)}`;
       qr.qrDataUrl = await QRCode.toDataURL(qr.url, { margin: 1, width: 420 });
       qr.rebasedAt = nowIso();
     }
     db.settings.publicBaseUrl = baseUrl;
-    log(db, "admin", "qr_rebased", { count: db.qrTokens.length, baseUrl });
+    log(db, "admin", "qr_rebased", { count: stored.length, baseUrl });
     await writeDb(db);
-    return json(res, 200, { updated: db.qrTokens.length, publicBaseUrl: baseUrl });
+    return json(res, 200, { updated: stored.length, publicBaseUrl: baseUrl });
   }
 
   if (route === "/api/admin/qr/status" && method === "POST") {
@@ -1810,9 +1848,9 @@ async function handleApi(req, res, url) {
     const payload = await readJson(req);
     const token = String(payload.token || "").trim();
     const status = String(payload.status || "").trim();
-    const allowed = new Set(["generated", "printed", "linked_to_vin", "activated", "lost", "replaced"]);
+    const allowed = new Set(["printed", "linked_to_vin", "activated", "lost", "replaced"]);
     if (!allowed.has(status)) return json(res, 400, { error: "Unknown QR status" });
-    const qr = db.qrTokens.find((item) => item.token === token);
+    const qr = storedQrTokens(db).find((item) => item.token === token);
     if (!qr) return json(res, 404, { error: "QR token not found" });
     qr.status = status;
     qr.updatedAt = nowIso();
@@ -1830,12 +1868,12 @@ async function handleApi(req, res, url) {
     const payload = await readJson(req);
     const status = String(payload.status || "").trim();
     const tokens = Array.isArray(payload.tokens) ? payload.tokens.map((token) => String(token || "").trim()).filter(Boolean) : [];
-    const allowed = new Set(["generated", "printed", "linked_to_vin", "activated", "lost", "replaced"]);
+    const allowed = new Set(["printed", "linked_to_vin", "activated", "lost", "replaced"]);
     if (!allowed.has(status)) return json(res, 400, { error: "Unknown QR status" });
     if (!tokens.length) return json(res, 400, { error: "Select at least one QR token" });
     const updated = [];
     for (const token of tokens) {
-      const qr = db.qrTokens.find((item) => item.token === token);
+      const qr = storedQrTokens(db).find((item) => item.token === token);
       if (!qr) continue;
       qr.status = status;
       qr.updatedAt = nowIso();
@@ -1899,14 +1937,14 @@ async function handleApi(req, res, url) {
     const payload = await readJson(req);
     const token = String(payload.token || "").trim();
     const vin = normalizeVin(payload.vin);
-    const qr = db.qrTokens.find((item) => item.token === token);
+    const qr = storedQrTokens(db).find((item) => item.token === token);
     const car = db.cars.find((item) => item.vin === vin);
     if (!qr) return json(res, 404, { error: "QR token not found" });
     if (!car) return json(res, 404, { error: "VIN not found in uploaded car data" });
-    if (qr.status !== "generated" && qr.status !== "printed") {
+    if (qr.status !== "printed") {
       return json(res, 409, { error: `QR token cannot be linked from status ${qr.status}` });
     }
-    const alreadyLinked = db.qrTokens.find((item) => item.vin === vin && item.token !== token);
+    const alreadyLinked = storedQrTokens(db).find((item) => item.vin === vin && item.token !== token);
     if (alreadyLinked) return json(res, 409, { error: "VIN already linked to another QR token" });
     if (db.activations.find((item) => item.vin === vin && item.status === "approved")) {
       return json(res, 409, { error: "VIN already activated" });
@@ -1927,7 +1965,7 @@ async function handleApi(req, res, url) {
     let car = null;
     let qr = null;
     if (token) {
-      qr = db.qrTokens.find((item) => item.token === token);
+      qr = storedQrTokens(db).find((item) => item.token === token);
       if (!qr) return json(res, 404, { error: "QR token not found" });
       if (!qr.vin) return json(res, 409, { error: "QR token is not linked to a VIN yet" });
       car = db.cars.find((item) => item.vin === qr.vin);
@@ -2049,7 +2087,7 @@ async function handleApi(req, res, url) {
     const car = db.cars.find((item) => item.vin === activation.vin);
     if (car) car.status = decision === "approved" ? "activated" : "activation_rejected";
     if (activation.token) {
-      const qr = db.qrTokens.find((item) => item.token === activation.token);
+      const qr = storedQrTokens(db).find((item) => item.token === activation.token);
       if (qr && decision === "approved") qr.status = "activated";
     }
     log(db, activation.auditor.by, `activation_${decision}`, { activationId: activation.id, vin: activation.vin });
