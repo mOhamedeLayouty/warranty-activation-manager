@@ -11,6 +11,7 @@ const state = {
   securityModal: null,
   qrTokens: [],
   qrSelection: [],
+  sessionSyncTimer: null,
 };
 
 const ROLE_LABELS = {
@@ -87,6 +88,10 @@ function getStaffAuth() {
 
 function setSessionUser(user) {
   state.session = user || null;
+  if (state.sessionSyncTimer) {
+    clearInterval(state.sessionSyncTimer);
+    state.sessionSyncTimer = null;
+  }
   if (!user) {
     sessionStorage.removeItem("wamRole");
     sessionStorage.removeItem("wamUsername");
@@ -99,6 +104,9 @@ function setSessionUser(user) {
     sessionStorage.setItem("wamDisplayName", user.displayName || "");
     sessionStorage.setItem("wamRoleLabel", user.roleLabel || ROLE_LABELS[user.role] || user.role);
     sessionStorage.setItem("wamPermissions", JSON.stringify(user.permissions || []));
+    state.sessionSyncTimer = setInterval(() => {
+      refreshSessionUser({ reroute: true }).catch(() => null);
+    }, 5000);
   }
   renderAuthSlot();
   renderPrimaryNav();
@@ -115,6 +123,33 @@ async function fetchSessionUser() {
   }
 }
 
+function sessionSignature(user) {
+  if (!user) return "";
+  return JSON.stringify({
+    role: user.role,
+    username: user.username,
+    displayName: user.displayName || "",
+    permissions: [...(user.permissions || [])].sort(),
+  });
+}
+
+async function refreshSessionUser({ reroute = false } = {}) {
+  if (!state.session) return null;
+  const before = sessionSignature(state.session);
+  try {
+    const session = await api("/api/staff/me");
+    const next = session.user;
+    const after = sessionSignature(next);
+    setSessionUser(next);
+    if (reroute && before !== after) await route();
+    return next;
+  } catch {
+    setSessionUser(null);
+    if (reroute) await navigate("/login");
+    return null;
+  }
+}
+
 function navigate(path) {
   if (location.pathname === path && !location.search) return route();
   history.pushState({}, "", path);
@@ -126,6 +161,10 @@ function renderPrimaryNav() {
   if (!nav) return;
   const staffLinks = state.session ? [
     { href: ROLE_DESTINATIONS[state.session.role], label: ROLE_LABELS[state.session.role] },
+    ...(hasPermission("qr.manage") ? [
+      { href: "/qr/new", label: "QR" },
+      { href: "/qr/manage", label: "QR Status" },
+    ] : []),
   ] : [
     { href: "/login", label: "Staff login" },
   ];
@@ -153,7 +192,12 @@ function renderAuthSlot() {
     slot.innerHTML = "";
     return;
   }
+  const qrLinks = hasPermission("qr.manage") ? `
+    <a class="button" href="/qr/new">QR</a>
+    <a class="button" href="/qr/manage">QR Status</a>
+  ` : "";
   slot.innerHTML = `
+    ${qrLinks}
     <a class="button" href="${ROLE_DESTINATIONS[state.session.role]}">${state.session.roleLabel || ROLE_LABELS[state.session.role]}</a>
     <span class="hint">${state.session.displayName || state.session.username} (${state.session.roleLabel || state.session.role})</span>
     <button class="button" id="logout-button" type="button">Sign out</button>
@@ -269,6 +313,17 @@ async function ensureStaff(role) {
     return false;
   }
   await navigate(`/login?role=${encodeURIComponent(role)}`);
+  return false;
+}
+
+async function ensurePermission(permission, loginRole = "admin") {
+  const current = state.session || await fetchSessionUser();
+  if (current && hasPermission(permission)) return true;
+  if (current?.role) {
+    await navigate(roleHomePath(current.role));
+    return false;
+  }
+  await navigate(`/login?role=${encodeURIComponent(loginRole)}`);
   return false;
 }
 
@@ -1493,7 +1548,7 @@ async function refreshQrGenerate() {
 }
 
 async function qrGenerateView() {
-  if (!(await ensureStaff("admin"))) return;
+  if (!(await ensurePermission("qr.manage", "admin"))) return;
   renderTemplate("admin-view");
   bindAdminSidebar("/qr/new");
   renderAdminHead("QR operations", "QR Generator", "Generate secure QR tokens for printing. PDI links the token to a VIN later.", `
@@ -1561,7 +1616,7 @@ async function refreshQrManage() {
 }
 
 async function qrManageView() {
-  if (!(await ensureStaff("admin"))) return;
+  if (!(await ensurePermission("qr.manage", "admin"))) return;
   renderTemplate("admin-view");
   bindAdminSidebar("/qr/manage");
   renderAdminHead("QR operations", "Printed QR Status", "Track printed tokens, search by token or VIN, and batch update the selected cards.", `
@@ -1863,6 +1918,7 @@ window.auditorDecision = async function auditorDecision(activationId, decision) 
 
 async function route() {
   await loadConfig();
+  if (state.session) await refreshSessionUser({ reroute: false });
   const path = location.pathname;
   const current = state.session;
   const adminSectionForPath = {
@@ -1894,6 +1950,12 @@ async function route() {
 }
 
 window.addEventListener("popstate", route);
+window.addEventListener("focus", () => {
+  if (state.session) refreshSessionUser({ reroute: true }).catch(() => null);
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.session) refreshSessionUser({ reroute: true }).catch(() => null);
+});
 route().catch((error) => {
   app.innerHTML = `<p class="error">${error.message}</p>`;
 });
