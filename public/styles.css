@@ -724,7 +724,22 @@ th {
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   }
   .qr-card {
-    border: 1px solid #ddd;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .qr-card > :not(.qr-image):not(.qr-box) {
+    display: none !important;
+  }
+  .qr-card .qr-image,
+  .qr-card .qr-box {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+  }
+  .qr-box {
+    font-size: 0;
   }
 }
 
