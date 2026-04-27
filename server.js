@@ -260,6 +260,146 @@ function csv(res, filename, rows) {
   res.end(body);
 }
 
+function normalizeReportText(value = "") {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function matchesReportText(haystack, query) {
+  return !query || normalizeReportText(haystack).includes(query);
+}
+
+function activationReviewSnapshot(activation, car) {
+  return {
+    customer: activation.review?.customer || activation.customer || {},
+    car: activation.review?.car || car || {},
+    ocr: activation.review?.ocr || activation.ocr || {},
+  };
+}
+
+function activationByVin(db, vin) {
+  return db.activations.find((item) => item.vin === vin) || null;
+}
+
+function filteredCarsReport(db, filters = {}) {
+  const query = normalizeReportText(filters.q || "");
+  const activationStatus = String(filters.activationStatus || "").trim();
+  const carStatus = String(filters.carStatus || "").trim();
+  return db.cars
+    .map((car) => {
+      const activation = activationByVin(db, car.vin);
+      const review = activationReviewSnapshot(activation || {}, car);
+      return {
+        car,
+        activation,
+        review,
+        status: activation?.status || "no_activation",
+      };
+    })
+    .filter(({ car, activation, status }) => {
+      if (query && !matchesReportText([
+        car.vin,
+        car.engineNumber,
+        car.brand,
+        car.model,
+        car.year,
+        car.color,
+        status,
+        activation?.customer?.name,
+        activation?.customer?.phone,
+        activation?.customer?.email,
+        activation?.customer?.address,
+      ].join(" "), query)) return false;
+      if (activationStatus && status !== activationStatus) return false;
+      if (carStatus && car.status !== carStatus) return false;
+      return true;
+    });
+}
+
+function filteredCustomersReport(db, filters = {}) {
+  const query = normalizeReportText(filters.q || "");
+  const activationStatus = String(filters.status || "").trim();
+  const whatsapp = String(filters.whatsapp || "").trim();
+  return db.activations
+    .map((activation) => ({
+      activation,
+      car: db.cars.find((item) => item.vin === activation.vin) || null,
+      review: activationReviewSnapshot(activation, db.cars.find((item) => item.vin === activation.vin) || null),
+    }))
+    .filter(({ activation }) => {
+      const customer = activation.review?.customer || activation.customer || {};
+      const whatsappStatus = activation.whatsapp?.verified ? "verified" : "pending";
+      if (query && !matchesReportText([
+        activation.id,
+        activation.vin,
+        customer.name,
+        customer.phone,
+        customer.email,
+        customer.address,
+        activation.status,
+        activation.whatsapp?.verifiedPhone,
+      ].join(" "), query)) return false;
+      if (activationStatus && activation.status !== activationStatus) return false;
+      if (whatsapp && whatsappStatus !== whatsapp) return false;
+      return true;
+    });
+}
+
+function filteredQrReport(db, filters = {}) {
+  const query = normalizeReportText(filters.q || "");
+  const status = String(filters.status || "").trim();
+  const linked = String(filters.linked || "").trim();
+  return storedQrTokens(db).filter((qr) => {
+    const isLinked = qr.vin ? "linked" : "unlinked";
+    if (query && !matchesReportText([
+      qr.token,
+      qr.vin,
+      qr.status,
+      qr.linkedBy,
+    ].join(" "), query)) return false;
+    if (status && qr.status !== status) return false;
+    if (linked && isLinked !== linked) return false;
+    return true;
+  });
+}
+
+function filteredAuditReport(db, filters = {}) {
+  const query = normalizeReportText(filters.q || "");
+  const action = String(filters.action || "").trim();
+  return db.auditLog.filter((item) => {
+    if (query && !matchesReportText([item.createdAt, item.actor, item.action, JSON.stringify(item.meta || {})].join(" "), query)) return false;
+    if (action && item.action !== action) return false;
+    return true;
+  });
+}
+
+async function sendWorkbook(res, filename, sheets) {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Warranty Activation Manager";
+  for (const sheet of sheets) {
+    const worksheet = workbook.addWorksheet(sheet.name);
+    worksheet.columns = sheet.columns;
+    if (sheet.rows?.length) worksheet.addRows(sheet.rows);
+    worksheet.views = [{ state: "frozen", ySplit: 1 }];
+    const header = worksheet.getRow(1);
+    header.font = { bold: true, color: { argb: "FF17202A" } };
+    header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
+    header.alignment = { vertical: "middle" };
+    worksheet.eachRow((row, rowNumber) => {
+      if (rowNumber > 1) row.alignment = { vertical: "top", wrapText: true };
+    });
+    worksheet.autoFilter = {
+      from: "A1",
+      to: worksheet.getRow(1).getCell(worksheet.columnCount).address,
+    };
+  }
+  const buffer = await workbook.xlsx.writeBuffer();
+  res.writeHead(200, {
+    "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "Content-Disposition": `attachment; filename="${filename}"`,
+  });
+  res.end(Buffer.from(buffer));
+}
+
 function parseCookies(req) {
   return Object.fromEntries(String(req.headers.cookie || "")
     .split(";")
@@ -1918,6 +2058,56 @@ async function handleApi(req, res, url) {
     ]);
   }
 
+  if (route === "/api/admin/export/reports/cars.xlsx" && method === "GET") {
+    if (!requirePermission(req, res, db, "reports.export")) return;
+    const rows = filteredCarsReport(db, {
+      q: url.searchParams.get("q") || "",
+      activationStatus: url.searchParams.get("activationStatus") || "",
+      carStatus: url.searchParams.get("carStatus") || "",
+    }).map(({ car, activation, status }) => ({
+      vin: car.vin,
+      engineNumber: car.engineNumber,
+      brand: car.brand,
+      model: car.model,
+      year: car.year,
+      color: car.color,
+      warrantyMonths: car.warrantyMonths,
+      carStatus: car.status,
+      activationStatus: status,
+      activationId: activation?.id || "",
+      customerName: activation?.customer?.name || "",
+      customerPhone: activation?.customer?.phone || "",
+      customerEmail: activation?.customer?.email || "",
+      customerAddress: activation?.customer?.address || "",
+      whatsappVerified: activation?.whatsapp?.verified ? "yes" : "no",
+      reviewedAt: activation?.review?.editedAt || "",
+      approvedAt: activation?.auditor?.decidedAt || "",
+    }));
+    return sendWorkbook(res, "cars-report.xlsx", [{
+      name: "Cars Report",
+      columns: [
+        { header: "VIN", key: "vin", width: 20 },
+        { header: "Engine", key: "engineNumber", width: 18 },
+        { header: "Brand", key: "brand", width: 16 },
+        { header: "Model", key: "model", width: 16 },
+        { header: "Year", key: "year", width: 12 },
+        { header: "Color", key: "color", width: 14 },
+        { header: "Warranty months", key: "warrantyMonths", width: 16 },
+        { header: "Car status", key: "carStatus", width: 16 },
+        { header: "Activation status", key: "activationStatus", width: 20 },
+        { header: "Activation ID", key: "activationId", width: 24 },
+        { header: "Customer name", key: "customerName", width: 24 },
+        { header: "Customer phone", key: "customerPhone", width: 18 },
+        { header: "Customer email", key: "customerEmail", width: 26 },
+        { header: "Customer address", key: "customerAddress", width: 36 },
+        { header: "WhatsApp verified", key: "whatsappVerified", width: 16 },
+        { header: "Reviewed at", key: "reviewedAt", width: 24 },
+        { header: "Approved at", key: "approvedAt", width: 24 },
+      ],
+      rows,
+    }]);
+  }
+
   if (route === "/api/admin/export/activations.csv" && method === "GET") {
     if (!requirePermission(req, res, db, "reports.export")) return;
     return csv(res, "activations.csv", [
@@ -1933,6 +2123,110 @@ async function handleApi(req, res, url) {
         activation.auditor?.decidedAt || "",
       ]),
     ]);
+  }
+
+  if (route === "/api/admin/export/reports/customers.xlsx" && method === "GET") {
+    if (!requirePermission(req, res, db, "reports.export")) return;
+    const rows = filteredCustomersReport(db, {
+      q: url.searchParams.get("q") || "",
+      status: url.searchParams.get("status") || "",
+      whatsapp: url.searchParams.get("whatsapp") || "",
+    }).map(({ activation, car, review }) => {
+      const customer = review.customer || activation.customer || {};
+      return {
+        activationId: activation.id,
+        vin: activation.vin,
+        carStatus: car?.status || "",
+        activationStatus: activation.status,
+        customerName: customer.name || "",
+        customerPhone: customer.phone || "",
+        customerEmail: customer.email || "",
+        customerAddress: customer.address || "",
+        whatsappVerified: activation.whatsapp?.verified ? "yes" : "no",
+        whatsappPhone: activation.whatsapp?.verifiedPhone || "",
+        reviewedAt: activation.review?.editedAt || "",
+        approvedAt: activation.auditor?.decidedAt || "",
+        auditorNotes: activation.auditor?.notes || "",
+      };
+    });
+    return sendWorkbook(res, "customers-report.xlsx", [{
+      name: "Customers Report",
+      columns: [
+        { header: "Activation ID", key: "activationId", width: 24 },
+        { header: "VIN", key: "vin", width: 20 },
+        { header: "Car status", key: "carStatus", width: 16 },
+        { header: "Activation status", key: "activationStatus", width: 20 },
+        { header: "Customer name", key: "customerName", width: 24 },
+        { header: "Customer phone", key: "customerPhone", width: 18 },
+        { header: "Customer email", key: "customerEmail", width: 26 },
+        { header: "Customer address", key: "customerAddress", width: 36 },
+        { header: "WhatsApp verified", key: "whatsappVerified", width: 16 },
+        { header: "WhatsApp phone", key: "whatsappPhone", width: 18 },
+        { header: "Reviewed at", key: "reviewedAt", width: 24 },
+        { header: "Approved at", key: "approvedAt", width: 24 },
+        { header: "Auditor notes", key: "auditorNotes", width: 40 },
+      ],
+      rows,
+    }]);
+  }
+
+  if (route === "/api/admin/export/reports/qr.xlsx" && method === "GET") {
+    if (!requirePermission(req, res, db, "reports.export")) return;
+    const rows = filteredQrReport(db, {
+      q: url.searchParams.get("q") || "",
+      status: url.searchParams.get("status") || "",
+      linked: url.searchParams.get("linked") || "",
+    }).map((qr) => ({
+      token: qr.token,
+      vin: qr.vin || "",
+      status: qr.status,
+      url: qr.url,
+      createdAt: qr.createdAt || "",
+      printedAt: qr.printedAt || "",
+      linkedAt: qr.linkedAt || "",
+      linkedBy: qr.linkedBy || "",
+      rebasedAt: qr.rebasedAt || "",
+      updatedAt: qr.updatedAt || "",
+    }));
+    return sendWorkbook(res, "qr-report.xlsx", [{
+      name: "QR Report",
+      columns: [
+        { header: "Token", key: "token", width: 24 },
+        { header: "VIN", key: "vin", width: 20 },
+        { header: "Status", key: "status", width: 16 },
+        { header: "URL", key: "url", width: 40 },
+        { header: "Created at", key: "createdAt", width: 24 },
+        { header: "Printed at", key: "printedAt", width: 24 },
+        { header: "Linked at", key: "linkedAt", width: 24 },
+        { header: "Linked by", key: "linkedBy", width: 18 },
+        { header: "Rebased at", key: "rebasedAt", width: 24 },
+        { header: "Updated at", key: "updatedAt", width: 24 },
+      ],
+      rows,
+    }]);
+  }
+
+  if (route === "/api/admin/export/reports/audit.xlsx" && method === "GET") {
+    if (!requirePermission(req, res, db, "reports.export")) return;
+    const rows = filteredAuditReport(db, {
+      q: url.searchParams.get("q") || "",
+      action: url.searchParams.get("action") || "",
+    }).map((item) => ({
+      createdAt: item.createdAt,
+      actor: item.actor,
+      action: item.action,
+      meta: JSON.stringify(item.meta || {}),
+    }));
+    return sendWorkbook(res, "audit-report.xlsx", [{
+      name: "Audit Log",
+      columns: [
+        { header: "When", key: "createdAt", width: 24 },
+        { header: "Actor", key: "actor", width: 18 },
+        { header: "Action", key: "action", width: 24 },
+        { header: "Details", key: "meta", width: 60 },
+      ],
+      rows,
+    }]);
   }
 
   if (route === "/api/pdi/link" && method === "POST") {

@@ -309,6 +309,8 @@ main {
 }
 
 .report-panel {
+  display: grid;
+  gap: 14px;
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -317,6 +319,29 @@ main {
 
 .report-panel h3 {
   margin: 0 0 14px;
+}
+
+.report-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.report-filters input,
+.report-filters select {
+  margin: 0;
+}
+
+.report-panel .table {
+  overflow-x: auto;
+}
+
+.report-panel table {
+  min-width: 760px;
+}
+
+.report-panel .table small {
+  word-break: break-word;
 }
 
 .ocr-doc-grid,
@@ -1200,6 +1225,7 @@ pre {
   .ocr-summary-grid,
   .ocr-output-grid,
   .report-grid,
+  .report-filters,
   .role-picker,
   .form-grid.two-up,
   .form-grid {

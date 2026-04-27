@@ -1081,42 +1081,163 @@ async function renderAdminSection(sectionKey) {
     return;
   }
   if (sectionKey === "reports") {
-    renderAdminHead("Operational reporting", "Reports", "Review cars data, customer data, activation status, QR linked VIN state, and audit events.");
+    const canExportReports = hasPermission("reports.export");
+    renderAdminHead("Operational reporting", "Reports", "Filter live records and export XLSX snapshots for cars, customer records, QR tokens, and audit events.");
     document.querySelector("#admin-page-content").innerHTML = `
-      <section class="panel">
-        <div class="section-title">
-          <div>
-            <h2>Exports</h2>
-            <p class="hint">Download current operational data from the system.</p>
-          </div>
-          <div class="actions wrap">
-            <a class="button" id="export-cars" href="/api/admin/export/cars.csv">Export cars</a>
-            <a class="button" id="export-activations" href="/api/admin/export/activations.csv">Export activations</a>
-            <button class="button" id="refresh-reports">Refresh</button>
-          </div>
-        </div>
-      </section>
+      <section class="grid two compact" id="report-kpis"></section>
       <section class="report-grid">
         <div class="report-panel">
-          <h3>Cars Data</h3>
+          <div class="section-title">
+            <div>
+              <h3>Cars report</h3>
+              <p class="hint">Includes activation status beside the car record.</p>
+            </div>
+            <div class="actions wrap">
+              <button class="button" id="refresh-reports">Refresh</button>
+              ${canExportReports ? `<button class="button primary" id="export-cars-xlsx">Export XLSX</button>` : ""}
+            </div>
+          </div>
+          <div class="report-filters">
+            <input id="report-cars-search" placeholder="Search VIN, engine, brand, customer" />
+            <select id="report-cars-activation">
+              <option value="">All activation statuses</option>
+              <option value="no_activation">No activation</option>
+              <option value="pending_whatsapp_verification">Pending WhatsApp</option>
+              <option value="pending_auditor_review">Pending review</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+              <option value="whatsapp_expired">WhatsApp expired</option>
+            </select>
+            <select id="report-cars-status">
+              <option value="">All car statuses</option>
+              <option value="imported">Imported</option>
+              <option value="linked_to_qr">Linked to QR</option>
+              <option value="pending_customer_activation">Pending activation</option>
+              <option value="activated">Activated</option>
+              <option value="activation_rejected">Activation rejected</option>
+            </select>
+          </div>
           <div id="cars-table" class="table"></div>
         </div>
         <div class="report-panel">
-          <h3>Customer Data & Activation Status</h3>
-          <div id="activations-table" class="table"></div>
+          <div class="section-title">
+            <div>
+              <h3>Customer report</h3>
+              <p class="hint">All customer fields, activation state, and WhatsApp verification.</p>
+            </div>
+            <div class="actions wrap">
+              ${canExportReports ? `<button class="button primary" id="export-customers-xlsx">Export XLSX</button>` : ""}
+            </div>
+          </div>
+          <div class="report-filters">
+            <input id="report-customers-search" placeholder="Search ID, VIN, name, phone, email, address" />
+            <select id="report-customers-status">
+              <option value="">All activation statuses</option>
+              <option value="pending_whatsapp_verification">Pending WhatsApp</option>
+              <option value="pending_auditor_review">Pending review</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Rejected</option>
+              <option value="whatsapp_expired">WhatsApp expired</option>
+            </select>
+            <select id="report-customers-whatsapp">
+              <option value="">All WhatsApp states</option>
+              <option value="verified">Verified</option>
+              <option value="pending">Pending</option>
+            </select>
+          </div>
+          <div id="customers-table" class="table"></div>
         </div>
         <div class="report-panel">
-          <h3>QR Linked VIN</h3>
+          <div class="section-title">
+            <div>
+              <h3>QR report</h3>
+              <p class="hint">Filter by token status and whether the QR is linked.</p>
+            </div>
+            <div class="actions wrap">
+              ${canExportReports ? `<button class="button primary" id="export-qr-xlsx">Export XLSX</button>` : ""}
+            </div>
+          </div>
+          <div class="report-filters">
+            <input id="report-qr-search" placeholder="Search token, VIN, or linked by" />
+            <select id="report-qr-status">
+              <option value="">All statuses</option>
+              <option value="printed">Printed</option>
+              <option value="linked_to_vin">Linked to VIN</option>
+              <option value="activated">Activated</option>
+              <option value="lost">Lost</option>
+              <option value="replaced">Replaced</option>
+            </select>
+            <select id="report-qr-linked">
+              <option value="">All link states</option>
+              <option value="linked">Linked</option>
+              <option value="unlinked">Unlinked</option>
+            </select>
+          </div>
           <div id="qr-report-table" class="table"></div>
         </div>
         <div class="report-panel">
-          <h3>System Audit Log</h3>
+          <div class="section-title">
+            <div>
+              <h3>Audit log</h3>
+              <p class="hint">Search by actor, action, or metadata.</p>
+            </div>
+            <div class="actions wrap">
+              ${canExportReports ? `<button class="button primary" id="export-audit-xlsx">Export XLSX</button>` : ""}
+            </div>
+          </div>
+          <div class="report-filters">
+            <input id="report-audit-search" placeholder="Search actor, action, or metadata" />
+            <select id="report-audit-action">
+              <option value="">All actions</option>
+              <option value="car_saved">Car saved</option>
+              <option value="cars_imported">Cars imported</option>
+              <option value="qr_batch_committed">QR batch committed</option>
+              <option value="activation_created">Activation created</option>
+              <option value="activation_review_saved">Review saved</option>
+              <option value="activation_approved">Activation approved</option>
+              <option value="activation_rejected">Activation rejected</option>
+            </select>
+          </div>
           <div id="audit-log-table" class="table"></div>
         </div>
       </section>
     `;
-    document.querySelector("#export-cars").addEventListener("click", downloadCars);
-    document.querySelector("#export-activations").addEventListener("click", downloadActivations);
+    const reportInputs = [
+      "#report-cars-search",
+      "#report-cars-activation",
+      "#report-cars-status",
+      "#report-customers-search",
+      "#report-customers-status",
+      "#report-customers-whatsapp",
+      "#report-qr-search",
+      "#report-qr-status",
+      "#report-qr-linked",
+      "#report-audit-search",
+      "#report-audit-action",
+    ];
+    reportInputs.forEach((selector) => {
+      document.querySelector(selector)?.addEventListener("input", refreshAdminReports);
+      document.querySelector(selector)?.addEventListener("change", refreshAdminReports);
+    });
+    document.querySelector("#export-cars-xlsx")?.addEventListener("click", () => downloadWithStaff(`/api/admin/export/reports/cars.xlsx?${reportQueryString({
+      q: document.querySelector("#report-cars-search")?.value,
+      activationStatus: document.querySelector("#report-cars-activation")?.value,
+      carStatus: document.querySelector("#report-cars-status")?.value,
+    })}`, "cars-report.xlsx"));
+    document.querySelector("#export-customers-xlsx")?.addEventListener("click", () => downloadWithStaff(`/api/admin/export/reports/customers.xlsx?${reportQueryString({
+      q: document.querySelector("#report-customers-search")?.value,
+      status: document.querySelector("#report-customers-status")?.value,
+      whatsapp: document.querySelector("#report-customers-whatsapp")?.value,
+    })}`, "customers-report.xlsx"));
+    document.querySelector("#export-qr-xlsx")?.addEventListener("click", () => downloadWithStaff(`/api/admin/export/reports/qr.xlsx?${reportQueryString({
+      q: document.querySelector("#report-qr-search")?.value,
+      status: document.querySelector("#report-qr-status")?.value,
+      linked: document.querySelector("#report-qr-linked")?.value,
+    })}`, "qr-report.xlsx"));
+    document.querySelector("#export-audit-xlsx")?.addEventListener("click", () => downloadWithStaff(`/api/admin/export/reports/audit.xlsx?${reportQueryString({
+      q: document.querySelector("#report-audit-search")?.value,
+      action: document.querySelector("#report-audit-action")?.value,
+    })}`, "audit-report.xlsx"));
     document.querySelector("#refresh-reports").addEventListener("click", refreshAdminReports);
     await refreshAdminReports();
   }
@@ -1478,6 +1599,125 @@ function downloadActivations(event) {
   downloadWithStaff("/api/admin/export/activations.csv", "activations.csv");
 }
 
+function reportValue(value, fallback = "<span class='hint'>-</span>") {
+  const text = String(value ?? "").trim();
+  return text ? escapeHtml(text) : fallback;
+}
+
+function reportStatusChip(value) {
+  const text = String(value ?? "").trim();
+  return `<span class="chip">${escapeHtml(text || "-")}</span>`;
+}
+
+function reportQueryString(params) {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    const text = String(value ?? "").trim();
+    if (text) query.set(key, text);
+  });
+  return query.toString();
+}
+
+function reportDownload(url, filename) {
+  return downloadWithStaff(url, filename);
+}
+
+function reportActivationStatus(activation) {
+  return activation?.status || "no_activation";
+}
+
+function reportCustomerSource(activation) {
+  return activation?.review?.customer || activation?.customer || {};
+}
+
+function filterCarsReportData(cars, activations, filters) {
+  const q = String(filters.q || "").trim().toLowerCase();
+  const activationStatus = String(filters.activationStatus || "").trim();
+  const carStatus = String(filters.carStatus || "").trim();
+  return cars.filter((car) => {
+    const activation = activations.find((item) => item.vin === car.vin);
+    const haystack = [
+      car.vin,
+      car.engineNumber,
+      car.brand,
+      car.model,
+      car.year,
+      car.color,
+      car.status,
+      activation?.status,
+      activation?.customer?.name,
+      activation?.customer?.phone,
+      activation?.customer?.email,
+      activation?.customer?.address,
+    ].join(" ").toLowerCase();
+    if (q && !haystack.includes(q)) return false;
+    if (activationStatus && reportActivationStatus(activation) !== activationStatus) return false;
+    if (carStatus && String(car.status || "").trim() !== carStatus) return false;
+    return true;
+  }).map((car) => {
+    const activation = activations.find((item) => item.vin === car.vin) || null;
+    return { car, activation };
+  });
+}
+
+function filterCustomersReportData(activations, filters) {
+  const q = String(filters.q || "").trim().toLowerCase();
+  const status = String(filters.status || "").trim();
+  const whatsapp = String(filters.whatsapp || "").trim();
+  return activations.filter((activation) => {
+    const customer = reportCustomerSource(activation);
+    const haystack = [
+      activation.id,
+      activation.vin,
+      activation.status,
+      customer.name,
+      customer.phone,
+      customer.email,
+      customer.address,
+      activation.whatsapp?.verifiedPhone,
+      activation.auditor?.notes,
+    ].join(" ").toLowerCase();
+    if (q && !haystack.includes(q)) return false;
+    if (status && activation.status !== status) return false;
+    if (whatsapp && (activation.whatsapp?.verified ? "verified" : "pending") !== whatsapp) return false;
+    return true;
+  });
+}
+
+function filterQrReportData(qrTokens, filters) {
+  const q = String(filters.q || "").trim().toLowerCase();
+  const status = String(filters.status || "").trim();
+  const linked = String(filters.linked || "").trim();
+  return qrTokens.filter((qr) => {
+    const haystack = [
+      qr.token,
+      qr.vin,
+      qr.status,
+      qr.linkedBy,
+    ].join(" ").toLowerCase();
+    if (q && !haystack.includes(q)) return false;
+    if (status && qr.status !== status) return false;
+    if (linked && (qr.vin ? "linked" : "unlinked") !== linked) return false;
+    return true;
+  });
+}
+
+function filterAuditReportData(auditLog, filters) {
+  const q = String(filters.q || "").trim().toLowerCase();
+  const action = String(filters.action || "").trim();
+  return auditLog.filter((item) => {
+    const haystack = [
+      item.createdAt,
+      item.actor,
+      item.action,
+      JSON.stringify(item.meta || {}),
+    ].join(" ").toLowerCase();
+    if (q && !haystack.includes(q)) return false;
+    if (action && item.action !== action) return false;
+    return true;
+  });
+}
+
 async function refreshAdminReports() {
   const [cars, activations, qrTokens, auditLog] = await Promise.all([
     api("/api/admin/cars"),
@@ -1485,31 +1725,99 @@ async function refreshAdminReports() {
     api("/api/admin/qr"),
     api("/api/admin/audit-log"),
   ]);
-  document.querySelector("#cars-table").innerHTML = table(cars, [
-    { label: "VIN", key: "vin" },
-    { label: "Engine", key: "engineNumber" },
-    { label: "Vehicle", render: (r) => `${r.brand} ${r.model} ${r.year}` },
-    { label: "Status", key: "status" },
+  const carsFiltered = filterCarsReportData(cars, activations, {
+    q: document.querySelector("#report-cars-search")?.value,
+    activationStatus: document.querySelector("#report-cars-activation")?.value,
+    carStatus: document.querySelector("#report-cars-status")?.value,
+  });
+  const customersFiltered = filterCustomersReportData(activations, {
+    q: document.querySelector("#report-customers-search")?.value,
+    status: document.querySelector("#report-customers-status")?.value,
+    whatsapp: document.querySelector("#report-customers-whatsapp")?.value,
+  });
+  const qrFiltered = filterQrReportData(qrTokens, {
+    q: document.querySelector("#report-qr-search")?.value,
+    status: document.querySelector("#report-qr-status")?.value,
+    linked: document.querySelector("#report-qr-linked")?.value,
+  });
+  const auditFiltered = filterAuditReportData(auditLog, {
+    q: document.querySelector("#report-audit-search")?.value,
+    action: document.querySelector("#report-audit-action")?.value,
+  });
+
+  document.querySelector("#report-kpis").innerHTML = [
+    { label: "Cars", value: cars.length, tone: "teal" },
+    { label: "Customer records", value: activations.length, tone: "amber" },
+    { label: "QR tokens", value: qrTokens.length, tone: "violet" },
+    { label: "Audit events", value: auditLog.length, tone: "blue" },
+  ].map((item) => `
+    <article class="kpi-card ${item.tone}">
+      <span>${item.label}</span>
+      <strong>${item.value}</strong>
+    </article>
+  `).join("");
+
+  document.querySelector("#cars-table").innerHTML = table(carsFiltered.map(({ car, activation }) => ({
+    vin: car.vin,
+    engineNumber: car.engineNumber,
+    vehicle: `${car.brand} ${car.model} ${car.year}`.trim(),
+    color: car.color,
+    carStatus: car.status,
+    activationStatus: reportActivationStatus(activation),
+    customerName: activation?.customer?.name || "",
+    customerPhone: activation?.customer?.phone || "",
+  })), [
+    { label: "VIN", render: (r) => reportValue(r.vin) },
+    { label: "Engine", render: (r) => reportValue(r.engineNumber) },
+    { label: "Vehicle", render: (r) => reportValue(r.vehicle) },
+    { label: "Color", render: (r) => reportValue(r.color) },
+    { label: "Car status", render: (r) => reportStatusChip(r.carStatus) },
+    { label: "Activation status", render: (r) => reportStatusChip(r.activationStatus) },
+    { label: "Customer", render: (r) => `${reportValue(r.customerName)}<br>${reportValue(r.customerPhone)}` },
   ]);
-  document.querySelector("#activations-table").innerHTML = table(activations, [
-    { label: "ID", key: "id" },
-    { label: "VIN", key: "vin" },
-    { label: "Customer", render: (r) => `${r.customer?.name || ""}<br>${r.customer?.phone || ""}` },
-    { label: "Status", render: (r) => `<span class="status">${r.status}</span>` },
-    { label: "WhatsApp", render: (r) => r.whatsapp?.verified ? `<span class="ok">verified</span>` : "pending" },
-    { label: "Created", key: "createdAt" },
+
+  document.querySelector("#customers-table").innerHTML = table(customersFiltered.map((activation) => {
+    const customer = reportCustomerSource(activation);
+    const car = cars.find((item) => item.vin === activation.vin) || {};
+    return {
+      id: activation.id,
+      vin: activation.vin,
+      customerName: customer.name || "",
+      customerPhone: customer.phone || "",
+      customerEmail: customer.email || "",
+      customerAddress: customer.address || "",
+      car: `${car.brand || ""} ${car.model || ""} ${car.year || ""}`.trim(),
+      activationStatus: activation.status,
+      whatsapp: activation.whatsapp?.verified ? "verified" : "pending",
+      approvedAt: activation.auditor?.decidedAt || "",
+    };
+  }), [
+    { label: "Activation ID", render: (r) => reportValue(r.id) },
+    { label: "VIN", render: (r) => reportValue(r.vin) },
+    { label: "Customer name", render: (r) => reportValue(r.customerName) },
+    { label: "Phone", render: (r) => reportValue(r.customerPhone) },
+    { label: "Email", render: (r) => reportValue(r.customerEmail) },
+    { label: "Address", render: (r) => reportValue(r.customerAddress) },
+    { label: "Car", render: (r) => reportValue(r.car) },
+    { label: "Activation", render: (r) => reportStatusChip(r.activationStatus) },
+    { label: "WhatsApp", render: (r) => reportStatusChip(r.whatsapp) },
+    { label: "Approved", render: (r) => reportValue(r.approvedAt) },
   ]);
-  document.querySelector("#qr-report-table").innerHTML = table(qrTokens, [
-    { label: "Token", render: (r) => `<small>${r.token}</small>` },
-    { label: "VIN", render: (r) => r.vin || "<span class='hint'>not linked</span>" },
-    { label: "Status", key: "status" },
-    { label: "Linked by", render: (r) => r.linkedBy || "<span class='hint'>-</span>" },
+
+  document.querySelector("#qr-report-table").innerHTML = table(qrFiltered, [
+    { label: "Token", render: (r) => `<small>${reportValue(r.token)}</small>` },
+    { label: "VIN", render: (r) => reportValue(r.vin, "<span class='hint'>not linked</span>") },
+    { label: "Status", render: (r) => reportStatusChip(r.status) },
+    { label: "Linked by", render: (r) => reportValue(r.linkedBy) },
+    { label: "Linked at", render: (r) => reportValue(r.linkedAt) },
+    { label: "Created", render: (r) => reportValue(r.createdAt) },
   ]);
-  document.querySelector("#audit-log-table").innerHTML = table(auditLog.slice(0, 20), [
-    { label: "When", key: "createdAt" },
-    { label: "Actor", key: "actor" },
-    { label: "Action", key: "action" },
-    { label: "Details", render: (r) => `<small>${JSON.stringify(r.meta || {})}</small>` },
+
+  document.querySelector("#audit-log-table").innerHTML = table(auditFiltered.slice(0, 30), [
+    { label: "When", render: (r) => reportValue(r.createdAt) },
+    { label: "Actor", render: (r) => reportValue(r.actor) },
+    { label: "Action", render: (r) => reportValue(r.action) },
+    { label: "Details", render: (r) => `<small>${reportValue(JSON.stringify(r.meta || {}), "<span class='hint'>-</span>")}</small>` },
   ]);
 }
 
