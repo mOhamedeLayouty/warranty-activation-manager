@@ -2022,7 +2022,7 @@ async function refreshStatus() {
 }
 
 async function auditorView() {
-  if (!(await ensureStaff("auditor"))) return;
+  if (!(await ensurePermission("activations.review", "auditor"))) return;
   renderTemplate("auditor-view");
   document.querySelector("#refresh-auditor").addEventListener("click", refreshAuditor);
   await refreshAuditor();
@@ -2091,10 +2091,7 @@ async function route() {
   if (path === "/pdi") return pdiView();
   if (path === "/activate") return activateView();
   if (path === "/status") return statusView();
-  if (path === "/auditor") {
-    if (current?.role === "admin") return navigate("/admin");
-    return auditorView();
-  }
+  if (path === "/auditor") return auditorView();
   renderTemplate("home-view");
 }
 
