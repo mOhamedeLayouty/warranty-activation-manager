@@ -1825,6 +1825,31 @@ async function handleApi(req, res, url) {
     return json(res, 200, { qr });
   }
 
+  if (route === "/api/admin/qr/bulk-status" && method === "POST") {
+    if (!requirePermission(req, res, db, "qr.manage")) return;
+    const payload = await readJson(req);
+    const status = String(payload.status || "").trim();
+    const tokens = Array.isArray(payload.tokens) ? payload.tokens.map((token) => String(token || "").trim()).filter(Boolean) : [];
+    const allowed = new Set(["generated", "printed", "linked_to_vin", "activated", "lost", "replaced"]);
+    if (!allowed.has(status)) return json(res, 400, { error: "Unknown QR status" });
+    if (!tokens.length) return json(res, 400, { error: "Select at least one QR token" });
+    const updated = [];
+    for (const token of tokens) {
+      const qr = db.qrTokens.find((item) => item.token === token);
+      if (!qr) continue;
+      qr.status = status;
+      qr.updatedAt = nowIso();
+      if (status === "printed" && !qr.printedAt) qr.printedAt = nowIso();
+      if (status !== "printed") delete qr.printedAt;
+      if (status === "lost" || status === "replaced") qr.flaggedAt = nowIso();
+      else delete qr.flaggedAt;
+      updated.push(qr.token);
+    }
+    log(db, "admin", "qr_bulk_status_updated", { status, count: updated.length });
+    await writeDb(db);
+    return json(res, 200, { updated: updated.length, tokens: updated, status });
+  }
+
   if (route === "/api/admin/activations" && method === "GET") {
     if (!requirePermission(req, res, db, "activations.view")) return;
     return json(res, 200, db.activations);

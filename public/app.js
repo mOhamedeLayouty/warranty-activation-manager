@@ -10,6 +10,7 @@ const state = {
   staffUsersData: null,
   securityModal: null,
   qrTokens: [],
+  qrSelection: [],
 };
 
 const ROLE_LABELS = {
@@ -192,6 +193,10 @@ function hasPermission(permission) {
 function canAccessAdminSection(sectionKey) {
   const permission = ADMIN_SECTIONS[sectionKey]?.permission;
   return hasPermission(permission);
+}
+
+function canAccessQrWorkspace() {
+  return hasPermission("qr.view") || hasPermission("qr.manage");
 }
 
 function canEditCatalog() {
@@ -459,7 +464,7 @@ async function renderAdminSection(sectionKey) {
   if (!current) return navigate("/login");
   if (!canAccessAdminSection(sectionKey)) return navigate(roleHomePath(current.role));
   renderTemplate("admin-view");
-  bindAdminSidebar(sectionKey);
+  bindAdminSidebar(ADMIN_SECTIONS[sectionKey]?.path);
   if (sectionKey === "overview") {
     renderAdminHead("Operations dashboard", "Admin workspace", "View the live state of cars, activations, QR linking, and system access.", `
       <div class="actions wrap">
@@ -666,15 +671,16 @@ async function renderAdminSection(sectionKey) {
   }
 }
 
-function bindAdminSidebar(sectionKey) {
+function bindAdminSidebar(activePath) {
   document.querySelectorAll(".admin-sidebar-nav a").forEach((link) => {
     const href = link.getAttribute("href");
     const matchedSection = Object.entries(ADMIN_SECTIONS).find(([, value]) => value.path === href)?.[0];
-    const visible = !matchedSection || canAccessAdminSection(matchedSection);
+    const isQrLink = href === "/qr/new" || href === "/qr/manage";
+    const visible = isQrLink ? canAccessQrWorkspace() : (!matchedSection || canAccessAdminSection(matchedSection));
     link.style.display = visible ? "" : "none";
-    link.classList.toggle("active", href === ADMIN_SECTIONS[sectionKey]?.path);
+    link.classList.toggle("active", href === activePath);
     if (!visible) return;
-    if (href.startsWith("/admin")) {
+    if (href.startsWith("/")) {
       link.addEventListener("click", (event) => {
         event.preventDefault();
         navigate(href).catch((error) => {
@@ -1337,10 +1343,75 @@ async function fetchQrTokens() {
   return api("/api/admin/qr");
 }
 
+function formatQrStamp(value) {
+  if (!value) return "";
+  try {
+    return new Date(value).toLocaleString();
+  } catch {
+    return value;
+  }
+}
+
+function qrTimeline(qr) {
+  const points = [
+    ["Created", qr.createdAt],
+    ["Printed", qr.printedAt],
+    ["Linked", qr.linkedAt],
+    ["Rebased", qr.rebasedAt],
+    ["Updated", qr.updatedAt],
+    ["Flagged", qr.flaggedAt],
+  ].filter(([, value]) => value);
+  if (!points.length) return "";
+  return `
+    <div class="qr-timeline">
+      ${points.map(([label, value]) => `<span><strong>${label}:</strong> ${formatQrStamp(value)}</span>`).join("")}
+    </div>
+  `;
+}
+
+function setQrSelection(token, selected) {
+  const current = new Set(state.qrSelection || []);
+  if (selected) current.add(token);
+  else current.delete(token);
+  state.qrSelection = [...current];
+  const counter = document.querySelector("#qr-selected-count");
+  if (counter) counter.textContent = `${state.qrSelection.length} selected`;
+}
+
+function clearQrSelection() {
+  state.qrSelection = [];
+  document.querySelectorAll("[data-qr-select]").forEach((input) => {
+    input.checked = false;
+  });
+  const counter = document.querySelector("#qr-selected-count");
+  if (counter) counter.textContent = "0 selected";
+}
+
+async function bulkUpdateQrStatus(status) {
+  const tokens = state.qrSelection || [];
+  if (!tokens.length) {
+    alert("Select at least one QR token.");
+    return;
+  }
+  if (!confirm(`Update ${tokens.length} selected QR tokens to ${status}?`)) return;
+  try {
+    await api("/api/admin/qr/bulk-status", {
+      method: "POST",
+      body: JSON.stringify({ tokens, status }),
+    });
+    clearQrSelection();
+    await refreshQrManage();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
 function qrCard(qr, options = {}) {
   const manage = Boolean(options.manage);
+  const selected = state.qrSelection?.includes(qr.token);
   return `
     <article class="qr-card" data-qr-token="${qr.token}">
+      ${manage ? `<label class="qr-select"><input type="checkbox" data-qr-select="${qr.token}" ${selected ? "checked" : ""}> Select</label>` : ""}
       ${qr.qrDataUrl ? `<img class="qr-image" src="${qr.qrDataUrl}" alt="QR code for ${qr.token}">` : `<div class="qr-box">QR<br>${qr.token.slice(-6)}</div>`}
       <div class="qr-card-head">
         <strong>${qr.status}</strong>
@@ -1348,6 +1419,7 @@ function qrCard(qr, options = {}) {
       </div>
       <p><small>${qr.token}</small></p>
       <p><small>${qr.url}</small></p>
+      ${qrTimeline(qr)}
       <div class="actions wrap qr-card-actions">
         <button class="button" data-copy-qr-token="${qr.token}">Copy token</button>
         <button class="button" data-copy-qr-url="${qr.url}">Copy URL</button>
@@ -1363,6 +1435,9 @@ function qrCard(qr, options = {}) {
 }
 
 function bindQrCardActions(root) {
+  root.querySelectorAll("[data-qr-select]").forEach((input) => {
+    input.addEventListener("change", () => setQrSelection(input.dataset.qrSelect, input.checked));
+  });
   root.querySelectorAll("[data-copy-qr-token]").forEach((button) => {
     button.addEventListener("click", async () => {
       await navigator.clipboard.writeText(button.dataset.copyQrToken);
@@ -1419,7 +1494,33 @@ async function refreshQrGenerate() {
 
 async function qrGenerateView() {
   if (!(await ensureStaff("admin"))) return;
-  renderTemplate("qr-new-view");
+  renderTemplate("admin-view");
+  bindAdminSidebar("/qr/new");
+  renderAdminHead("QR operations", "QR Generator", "Generate secure QR tokens for printing. PDI links the token to a VIN later.", `
+    <div class="actions wrap">
+      <a class="button" href="/qr/manage">Manage printed QR</a>
+    </div>
+  `);
+  document.querySelector("#admin-page-content").innerHTML = `
+    <section class="panel">
+      <div class="section-title">
+        <div>
+          <h2>Generate QR tokens</h2>
+          <p class="hint">Create new tokens, print a sheet, or rebase URLs after the public hostname changes.</p>
+        </div>
+        <div class="actions wrap">
+          <button class="button" id="print-qr-sheet">Print sheet</button>
+          <button class="button" id="rebase-qr">Rebase URLs</button>
+        </div>
+      </div>
+      <label>Number of tokens</label>
+      <input id="qr-count" type="number" min="1" max="100" value="6" />
+      <div class="actions wrap">
+        <button class="button primary" id="generate-qr">Generate tokens</button>
+      </div>
+    </section>
+    <section class="qr-grid" id="qr-list"></section>
+  `;
   document.querySelector("#generate-qr").addEventListener("click", async () => {
     const count = document.querySelector("#qr-count").value;
     await api("/api/admin/qr/generate", {
@@ -1455,11 +1556,55 @@ async function refreshQrManage() {
   if (!grid) return;
   grid.innerHTML = filtered.map((qr) => qrCard(qr, { manage: true })).join("");
   bindQrCardActions(grid);
+  const counter = document.querySelector("#qr-selected-count");
+  if (counter) counter.textContent = `${state.qrSelection.length} selected`;
 }
 
 async function qrManageView() {
   if (!(await ensureStaff("admin"))) return;
-  renderTemplate("qr-manage-view");
+  renderTemplate("admin-view");
+  bindAdminSidebar("/qr/manage");
+  renderAdminHead("QR operations", "Printed QR Status", "Track printed tokens, search by token or VIN, and batch update the selected cards.", `
+    <div class="actions wrap">
+      <a class="button" href="/qr/new">Generate new QR</a>
+    </div>
+  `);
+  document.querySelector("#admin-page-content").innerHTML = `
+    <section class="panel">
+      <div class="section-title">
+        <div>
+          <h2>Manage printed QR</h2>
+          <p class="hint">Search tokens, filter by status, and update batches from the selected cards.</p>
+        </div>
+        <div class="actions wrap">
+          <button class="button" id="refresh-qr-manage">Refresh</button>
+          <button class="button" id="rebase-qr-manage">Rebase URLs</button>
+        </div>
+      </div>
+      <div class="qr-page-toolbar">
+        <input id="qr-search" placeholder="Search token or VIN" />
+        <select id="qr-status-filter">
+          <option value="">All statuses</option>
+          <option value="generated">Generated</option>
+          <option value="printed">Printed</option>
+          <option value="linked_to_vin">Linked to VIN</option>
+          <option value="activated">Activated</option>
+          <option value="lost">Lost</option>
+          <option value="replaced">Replaced</option>
+        </select>
+        <span class="hint" id="qr-selected-count">0 selected</span>
+        <button class="button" id="qr-select-visible">Select visible</button>
+        <button class="button" id="qr-clear-selection">Clear</button>
+      </div>
+      <div class="actions wrap">
+        <button class="button" data-bulk-qr-status="printed">Mark printed</button>
+        <button class="button" data-bulk-qr-status="generated">Reset to generated</button>
+        <button class="button danger" data-bulk-qr-status="lost">Mark lost</button>
+        <button class="button danger" data-bulk-qr-status="replaced">Mark replaced</button>
+      </div>
+    </section>
+    <section class="qr-grid" id="qr-manage-list"></section>
+  `;
   document.querySelector("#qr-search").addEventListener("input", refreshQrManage);
   document.querySelector("#qr-status-filter").addEventListener("change", refreshQrManage);
   document.querySelector("#refresh-qr-manage").addEventListener("click", refreshQrManage);
@@ -1470,6 +1615,19 @@ async function qrManageView() {
       body: JSON.stringify({ publicBaseUrl }),
     });
     await refreshQrManage();
+  });
+  document.querySelector("#qr-select-visible").addEventListener("click", () => {
+    document.querySelectorAll("#qr-manage-list [data-qr-select]").forEach((input) => {
+      input.checked = true;
+      setQrSelection(input.dataset.qrSelect, true);
+    });
+  });
+  document.querySelector("#qr-clear-selection").addEventListener("click", () => {
+    clearQrSelection();
+    refreshQrManage();
+  });
+  document.querySelectorAll("[data-bulk-qr-status]").forEach((button) => {
+    button.addEventListener("click", () => bulkUpdateQrStatus(button.dataset.bulkQrStatus));
   });
   await refreshQrManage();
 }

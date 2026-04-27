@@ -607,6 +607,7 @@ th {
 }
 
 .qr-card {
+  position: relative;
   padding: 14px;
   background: #fff;
   border: 1px dashed #9aa9b8;
@@ -624,6 +625,34 @@ th {
 
 .qr-card-actions {
   margin-top: 10px;
+}
+
+.qr-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.qr-select input {
+  margin: 0;
+}
+
+.qr-timeline {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.qr-timeline strong {
+  color: var(--ink);
 }
 
 .qr-box {
@@ -653,6 +682,7 @@ th {
   gap: 10px;
   flex-wrap: wrap;
   align-items: center;
+  margin-bottom: 10px;
 }
 
 @media print {
@@ -660,11 +690,12 @@ th {
     background: #fff;
   }
   .topbar,
+  .admin-sidebar,
+  .admin-head,
   .page-head .actions,
   .panel,
   .qr-card-actions,
   .actions.wrap,
-  .admin-shell,
   nav,
   .button,
   input,
@@ -673,6 +704,12 @@ th {
   }
   main {
     padding: 0;
+  }
+  .admin-shell {
+    display: block;
+  }
+  .admin-content {
+    width: 100%;
   }
   .qr-grid {
     gap: 8px;
