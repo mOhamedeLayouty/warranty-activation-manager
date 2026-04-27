@@ -256,6 +256,14 @@ main {
   width: 100%;
 }
 
+.admin-head-actions {
+  justify-content: flex-end;
+}
+
+.admin-menu-toggle {
+  display: none;
+}
+
 .admin-kpis {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -952,12 +960,30 @@ pre {
   }
 
   .admin-sidebar {
-    position: static;
-    top: auto;
+    position: fixed;
+    inset: 72px 12px auto 12px;
+    z-index: 30;
+    max-height: calc(100vh - 92px);
+    overflow: auto;
+    display: none;
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.2);
+  }
+
+  body.admin-sidebar-open .admin-sidebar {
+    display: block;
   }
 
   .admin-head {
     flex-direction: column;
+  }
+
+  .admin-menu-toggle {
+    display: inline-flex;
+  }
+
+  .admin-head-actions {
+    width: 100%;
+    justify-content: flex-start;
   }
 
   main.admin {
@@ -966,6 +992,14 @@ pre {
 
   main.admin .admin-shell {
     min-height: auto;
+  }
+
+  .admin-content {
+    width: 100%;
+  }
+
+  .panel.narrow {
+    max-width: none;
   }
 }
 

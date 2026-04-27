@@ -12,6 +12,7 @@ const state = {
   qrTokens: [],
   qrSelection: [],
   sessionSyncTimer: null,
+  adminSidebarOpen: false,
 };
 
 const ROLE_LABELS = {
@@ -217,6 +218,25 @@ async function logoutStaff() {
   navigate("/login").catch((error) => {
     app.innerHTML = `<p class="error">${error.message}</p>`;
   });
+}
+
+function isMobileAdminShell() {
+  return window.matchMedia("(max-width: 780px)").matches;
+}
+
+function openAdminSidebar() {
+  state.adminSidebarOpen = true;
+  document.body.classList.add("admin-sidebar-open");
+}
+
+function closeAdminSidebar() {
+  state.adminSidebarOpen = false;
+  document.body.classList.remove("admin-sidebar-open");
+}
+
+function toggleAdminSidebar() {
+  if (state.adminSidebarOpen) closeAdminSidebar();
+  else openAdminSidebar();
 }
 
 function rolePath(role) {
@@ -519,6 +539,7 @@ async function renderAdminSection(sectionKey) {
   if (!current) return navigate("/login");
   if (!canAccessAdminSection(sectionKey)) return navigate(roleHomePath(current.role));
   renderTemplate("admin-view");
+  if (!isMobileAdminShell()) closeAdminSidebar();
   bindAdminSidebar(ADMIN_SECTIONS[sectionKey]?.path);
   if (sectionKey === "overview") {
     renderAdminHead("Operations dashboard", "Admin workspace", "View the live state of cars, activations, QR linking, and system access.", `
@@ -746,6 +767,7 @@ function bindAdminSidebar(activePath) {
     if (href.startsWith("/")) {
       link.addEventListener("click", (event) => {
         event.preventDefault();
+        if (isMobileAdminShell()) closeAdminSidebar();
         navigate(href).catch((error) => {
           app.innerHTML = `<p class="error">${error.message}</p>`;
         });
@@ -761,8 +783,12 @@ function renderAdminHead(eyebrow, title, text, actionsHtml = "") {
       <h1>${title}</h1>
       <p>${text}</p>
     </div>
-    ${actionsHtml}
+    <div class="actions wrap admin-head-actions">
+      <button class="button admin-menu-toggle" id="admin-menu-toggle" type="button">Menu</button>
+      ${actionsHtml}
+    </div>
   `;
+  document.querySelector("#admin-menu-toggle")?.addEventListener("click", toggleAdminSidebar);
 }
 
 async function refreshAdminOverview() {
@@ -1558,6 +1584,7 @@ async function refreshQrGenerate() {
 async function qrGenerateView() {
   if (!(await ensurePermission("qr.manage", "admin"))) return;
   renderTemplate("admin-view");
+  if (!isMobileAdminShell()) closeAdminSidebar();
   bindAdminSidebar("/qr/new");
   renderAdminHead("QR operations", "QR Generator", "Generate secure QR tokens for printing. PDI links the token to a VIN later.", `
     <div class="actions wrap">
@@ -1626,6 +1653,7 @@ async function refreshQrManage() {
 async function qrManageView() {
   if (!(await ensurePermission("qr.manage", "admin"))) return;
   renderTemplate("admin-view");
+  if (!isMobileAdminShell()) closeAdminSidebar();
   bindAdminSidebar("/qr/manage");
   renderAdminHead("QR operations", "Printed QR Status", "Track printed tokens, search by token or VIN, and batch update the selected cards.", `
     <div class="actions wrap">
@@ -1698,6 +1726,7 @@ async function qrManageView() {
 async function pdiView() {
   if (!(await ensureStaff("pdi"))) return;
   renderTemplate("admin-view");
+  if (!isMobileAdminShell()) closeAdminSidebar();
   bindAdminSidebar("/pdi");
   renderAdminHead("PDI workspace", "PDI QR Linking", "Link printed QR tokens to VINs and keep the workflow inside the same shell as the admin pages.", `
     <div class="actions wrap">
