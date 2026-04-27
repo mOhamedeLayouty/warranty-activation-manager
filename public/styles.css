@@ -614,6 +614,18 @@ th {
   break-inside: avoid;
 }
 
+.qr-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 10px;
+}
+
+.qr-card-actions {
+  margin-top: 10px;
+}
+
 .qr-box {
   display: grid;
   place-items: center;
@@ -634,6 +646,41 @@ th {
   padding: 10px;
   background: #fff;
   border: 1px solid var(--line);
+}
+
+.qr-page-toolbar {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
+  .topbar,
+  .page-head .actions,
+  .panel,
+  .qr-card-actions,
+  .actions.wrap,
+  .admin-shell,
+  nav,
+  .button,
+  input,
+  select {
+    display: none !important;
+  }
+  main {
+    padding: 0;
+  }
+  .qr-grid {
+    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  }
+  .qr-card {
+    border: 1px solid #ddd;
+  }
 }
 
 .scanner {

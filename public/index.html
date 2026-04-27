@@ -51,7 +51,8 @@
             <a href="/admin/models">Models</a>
             <a href="/admin/security">Security</a>
             <a href="/admin/reports">Reports</a>
-            <a href="/qr">QR Generator</a>
+            <a href="/qr/new">QR Generator</a>
+            <a href="/qr/manage">QR Status</a>
             <a href="/auditor">Auditor</a>
             <a href="/pdi">PDI</a>
           </nav>
@@ -124,17 +125,55 @@
       </section>
     </template>
 
-    <template id="qr-view">
+    <template id="qr-new-view">
       <section class="page-head">
         <h1>QR Generator</h1>
         <p>Generate secure QR tokens for printing. The token is linked to a VIN later by PDI.</p>
+        <div class="actions wrap">
+          <a class="button primary" href="/qr/new">Generate</a>
+          <a class="button" href="/qr/manage">Manage printed QR</a>
+        </div>
       </section>
       <section class="panel">
         <label>Number of tokens</label>
         <input id="qr-count" type="number" min="1" max="100" value="6" />
-        <button class="button primary" id="generate-qr">Generate tokens</button>
+        <div class="actions wrap">
+          <button class="button primary" id="generate-qr">Generate tokens</button>
+          <button class="button" id="print-qr-sheet">Print sheet</button>
+          <button class="button" id="rebase-qr">Rebase URLs</button>
+        </div>
       </section>
       <section class="qr-grid" id="qr-list"></section>
+    </template>
+
+    <template id="qr-manage-view">
+      <section class="page-head">
+        <h1>Printed QR Status</h1>
+        <p>Search, filter, and update printed tokens after they leave the generator.</p>
+        <div class="actions wrap">
+          <a class="button" href="/qr/new">Generate new QR</a>
+          <a class="button primary" href="/qr/manage">Manage printed QR</a>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="form-grid two-up">
+          <input id="qr-search" placeholder="Search token or VIN" />
+          <select id="qr-status-filter">
+            <option value="">All statuses</option>
+            <option value="generated">Generated</option>
+            <option value="printed">Printed</option>
+            <option value="linked_to_vin">Linked to VIN</option>
+            <option value="activated">Activated</option>
+            <option value="lost">Lost</option>
+            <option value="replaced">Replaced</option>
+          </select>
+        </div>
+        <div class="actions wrap">
+          <button class="button" id="refresh-qr-manage">Refresh</button>
+          <button class="button" id="rebase-qr-manage">Rebase URLs</button>
+        </div>
+      </section>
+      <section class="qr-grid" id="qr-manage-list"></section>
     </template>
 
     <template id="pdi-view">

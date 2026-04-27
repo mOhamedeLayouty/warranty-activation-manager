@@ -1805,6 +1805,26 @@ async function handleApi(req, res, url) {
     return json(res, 200, { updated: db.qrTokens.length, publicBaseUrl: baseUrl });
   }
 
+  if (route === "/api/admin/qr/status" && method === "POST") {
+    if (!requirePermission(req, res, db, "qr.manage")) return;
+    const payload = await readJson(req);
+    const token = String(payload.token || "").trim();
+    const status = String(payload.status || "").trim();
+    const allowed = new Set(["generated", "printed", "linked_to_vin", "activated", "lost", "replaced"]);
+    if (!allowed.has(status)) return json(res, 400, { error: "Unknown QR status" });
+    const qr = db.qrTokens.find((item) => item.token === token);
+    if (!qr) return json(res, 404, { error: "QR token not found" });
+    qr.status = status;
+    qr.updatedAt = nowIso();
+    if (status === "printed" && !qr.printedAt) qr.printedAt = nowIso();
+    if (status !== "printed") delete qr.printedAt;
+    if (status === "lost" || status === "replaced") qr.flaggedAt = nowIso();
+    else delete qr.flaggedAt;
+    log(db, "admin", "qr_status_updated", { token, status });
+    await writeDb(db);
+    return json(res, 200, { qr });
+  }
+
   if (route === "/api/admin/activations" && method === "GET") {
     if (!requirePermission(req, res, db, "activations.view")) return;
     return json(res, 200, db.activations);
@@ -2050,7 +2070,7 @@ async function handleApi(req, res, url) {
 
 function serveStatic(req, res, url) {
   let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
-  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/reports", "/auditor", "/qr", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
+  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/reports", "/auditor", "/qr", "/qr/new", "/qr/manage", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
   if (filePath.startsWith("/uploads/")) {
     const uploadPath = path.normalize(path.join(ROOT, filePath));
     if (!uploadPath.startsWith(UPLOAD_DIR)) return text(res, 403, "Forbidden");

@@ -9,6 +9,7 @@ const state = {
   staffRoleData: null,
   staffUsersData: null,
   securityModal: null,
+  qrTokens: [],
 };
 
 const ROLE_LABELS = {
@@ -463,7 +464,7 @@ async function renderAdminSection(sectionKey) {
     renderAdminHead("Operations dashboard", "Admin workspace", "View the live state of cars, activations, QR linking, and system access.", `
       <div class="actions wrap">
         <button class="button" id="refresh-admin">Refresh data</button>
-        <a class="button" href="/qr">Open QR generator</a>
+        <a class="button" href="/qr/new">Open QR generator</a>
         <a class="button" href="/auditor">Open auditor</a>
       </div>
     `);
@@ -482,7 +483,8 @@ async function renderAdminSection(sectionKey) {
         <div class="panel">
           <h2>Workspace shortcuts</h2>
           <div class="actions wrap">
-            <a class="button" href="/qr">QR Generator</a>
+            <a class="button" href="/qr/new">QR Generator</a>
+            <a class="button" href="/qr/manage">Manage QR</a>
             <a class="button" href="/auditor">Auditor</a>
             <a class="button" href="/pdi">PDI</a>
           </div>
@@ -1328,30 +1330,148 @@ window.deleteStaffUser = async function deleteStaffUser(userId) {
 };
 
 async function qrView() {
+  return qrGenerateView();
+}
+
+async function fetchQrTokens() {
+  return api("/api/admin/qr");
+}
+
+function qrCard(qr, options = {}) {
+  const manage = Boolean(options.manage);
+  return `
+    <article class="qr-card" data-qr-token="${qr.token}">
+      ${qr.qrDataUrl ? `<img class="qr-image" src="${qr.qrDataUrl}" alt="QR code for ${qr.token}">` : `<div class="qr-box">QR<br>${qr.token.slice(-6)}</div>`}
+      <div class="qr-card-head">
+        <strong>${qr.status}</strong>
+        <small>${qr.vin ? `VIN ${qr.vin}` : "not linked"}</small>
+      </div>
+      <p><small>${qr.token}</small></p>
+      <p><small>${qr.url}</small></p>
+      <div class="actions wrap qr-card-actions">
+        <button class="button" data-copy-qr-token="${qr.token}">Copy token</button>
+        <button class="button" data-copy-qr-url="${qr.url}">Copy URL</button>
+        <button class="button" data-download-qr="${qr.token}">Download</button>
+        ${manage ? `
+          <button class="button" data-qr-status="printed" data-qr-token="${qr.token}">Printed</button>
+          <button class="button" data-qr-status="generated" data-qr-token="${qr.token}">Generated</button>
+          <button class="button danger" data-qr-status="lost" data-qr-token="${qr.token}">Lost</button>
+        ` : ""}
+      </div>
+    </article>
+  `;
+}
+
+function bindQrCardActions(root) {
+  root.querySelectorAll("[data-copy-qr-token]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(button.dataset.copyQrToken);
+      button.textContent = "Copied";
+      setTimeout(() => { button.textContent = "Copy token"; }, 900);
+    });
+  });
+  root.querySelectorAll("[data-copy-qr-url]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(button.dataset.copyQrUrl);
+      button.textContent = "Copied";
+      setTimeout(() => { button.textContent = "Copy URL"; }, 900);
+    });
+  });
+  root.querySelectorAll("[data-download-qr]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const token = button.dataset.downloadQr;
+      const card = state.qrTokens?.find((item) => item.token === token);
+      if (!card?.qrDataUrl) return;
+      const a = document.createElement("a");
+      a.href = card.qrDataUrl;
+      a.download = `${token}.png`;
+      a.click();
+    });
+  });
+  root.querySelectorAll("[data-qr-status]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await updateQrStatus(button.dataset.qrToken, button.dataset.qrStatus);
+    });
+  });
+}
+
+async function updateQrStatus(token, status) {
+  if (!token || !status) return;
+  try {
+    await api("/api/admin/qr/status", {
+      method: "POST",
+      body: JSON.stringify({ token, status }),
+    });
+    await refreshQrManage();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function refreshQrGenerate() {
+  const tokens = await fetchQrTokens();
+  state.qrTokens = tokens;
+  const grid = document.querySelector("#qr-list");
+  if (!grid) return;
+  grid.innerHTML = tokens.map((qr) => qrCard(qr)).join("");
+  bindQrCardActions(grid);
+}
+
+async function qrGenerateView() {
   if (!(await ensureStaff("admin"))) return;
-  renderTemplate("qr-view");
+  renderTemplate("qr-new-view");
   document.querySelector("#generate-qr").addEventListener("click", async () => {
     const count = document.querySelector("#qr-count").value;
     await api("/api/admin/qr/generate", {
       method: "POST",
       body: JSON.stringify({ count }),
     });
-    await refreshQr();
+    await refreshQrGenerate();
   });
-  await refreshQr();
+  document.querySelector("#print-qr-sheet").addEventListener("click", () => window.print());
+  document.querySelector("#rebase-qr").addEventListener("click", async () => {
+    const publicBaseUrl = state.config?.publicBaseUrl || "";
+    await api("/api/admin/qr/rebase", {
+      method: "POST",
+      body: JSON.stringify({ publicBaseUrl }),
+    });
+    await refreshQrGenerate();
+  });
+  await refreshQrGenerate();
 }
 
-async function refreshQr() {
-  const tokens = await api("/api/admin/qr");
-  document.querySelector("#qr-list").innerHTML = tokens.map((qr) => `
-    <article class="qr-card">
-      ${qr.qrDataUrl ? `<img class="qr-image" src="${qr.qrDataUrl}" alt="QR code for ${qr.token}">` : `<div class="qr-box">QR<br>${qr.token.slice(-6)}</div>`}
-      <strong>${qr.status}</strong>
-      <p><small>${qr.token}</small></p>
-      <p><small>${qr.url}</small></p>
-      <p>VIN: ${qr.vin || "not linked"}</p>
-    </article>
-  `).join("");
+async function refreshQrManage() {
+  const tokens = await fetchQrTokens();
+  state.qrTokens = tokens;
+  const search = document.querySelector("#qr-search")?.value.trim().toLowerCase() || "";
+  const statusFilter = document.querySelector("#qr-status-filter")?.value || "";
+  const filtered = tokens.filter((qr) => {
+    const haystack = `${qr.token} ${qr.vin || ""} ${qr.status}`.toLowerCase();
+    if (search && !haystack.includes(search)) return false;
+    if (statusFilter && qr.status !== statusFilter) return false;
+    return true;
+  });
+  const grid = document.querySelector("#qr-manage-list");
+  if (!grid) return;
+  grid.innerHTML = filtered.map((qr) => qrCard(qr, { manage: true })).join("");
+  bindQrCardActions(grid);
+}
+
+async function qrManageView() {
+  if (!(await ensureStaff("admin"))) return;
+  renderTemplate("qr-manage-view");
+  document.querySelector("#qr-search").addEventListener("input", refreshQrManage);
+  document.querySelector("#qr-status-filter").addEventListener("change", refreshQrManage);
+  document.querySelector("#refresh-qr-manage").addEventListener("click", refreshQrManage);
+  document.querySelector("#rebase-qr-manage").addEventListener("click", async () => {
+    const publicBaseUrl = state.config?.publicBaseUrl || "";
+    await api("/api/admin/qr/rebase", {
+      method: "POST",
+      body: JSON.stringify({ publicBaseUrl }),
+    });
+    await refreshQrManage();
+  });
+  await refreshQrManage();
 }
 
 async function pdiView() {
@@ -1605,7 +1725,9 @@ async function route() {
     if (!canAccessAdminSection(adminSectionForPath)) return navigate(roleHomePath(current.role));
     return renderAdminSection(adminSectionForPath);
   }
-  if (path === "/qr") return qrView();
+  if (path === "/qr") return navigate("/qr/new");
+  if (path === "/qr/new") return qrGenerateView();
+  if (path === "/qr/manage") return qrManageView();
   if (path === "/pdi") return pdiView();
   if (path === "/activate") return activateView();
   if (path === "/status") return statusView();
