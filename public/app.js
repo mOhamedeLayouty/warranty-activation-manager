@@ -540,7 +540,7 @@ async function renderAdminSection(sectionKey) {
   if (sectionKey === "security") {
     renderAdminHead("Security and access", "Security roles", "Control which workspaces each staff role can use, then manage the accounts assigned to those roles.");
     document.querySelector("#admin-page-content").innerHTML = `
-      <section class="grid two">
+      <section class="security-shell grid two">
         <div class="panel">
           <div class="section-title">
             <div>
@@ -550,7 +550,7 @@ async function renderAdminSection(sectionKey) {
             <button class="button" id="refresh-staff-roles">Refresh</button>
           </div>
           <div id="staff-roles-table" class="table"></div>
-          <div id="role-permission-editor" class="permission-editor"></div>
+          <div id="role-permission-editor" class="security-editor-card"></div>
           <div id="staff-role-result"></div>
         </div>
         <div class="panel">
@@ -561,8 +561,8 @@ async function renderAdminSection(sectionKey) {
             </div>
             <button class="button" id="refresh-staff-users">Refresh</button>
           </div>
-          <div class="grid two compact">
-            <div>
+          <div class="security-user-form">
+            <div class="form-grid two-up">
               <input id="new-staff-username" placeholder="username" />
               <input id="new-staff-display-name" placeholder="display name" />
               <select id="new-staff-role">
@@ -572,6 +572,8 @@ async function renderAdminSection(sectionKey) {
                 <option value="sales">Logistics/Sales</option>
               </select>
               <input id="new-staff-password" placeholder="password optional" />
+            </div>
+            <div class="actions">
               <button class="button primary" id="create-staff-user">Create staff user</button>
             </div>
             <div id="staff-user-result"></div>
@@ -1008,6 +1010,7 @@ async function refreshAdminReports() {
 async function refreshStaffRoles() {
   const data = await api("/api/admin/settings/staff-roles");
   state.staffRoleData = data;
+  state.rolePermissionEditor ||= data.roles[0]?.role || null;
   document.querySelector("#staff-roles-table").innerHTML = table(data.roles, [
     { label: "Role", render: (r) => `${r.label}<br><small>${r.role}</small>` },
     {
@@ -1034,7 +1037,12 @@ function renderRolePermissionEditor() {
   const role = state.rolePermissionEditor;
   const current = data?.roles?.find((item) => item.role === role);
   if (!current) {
-    slot.innerHTML = `<p class="hint">Select a role to edit its permissions.</p>`;
+    slot.innerHTML = `
+      <div class="security-editor-empty">
+        <h3>Role permissions</h3>
+        <p class="hint">Select a role to edit its permissions.</p>
+      </div>
+    `;
     return;
   }
   const permissions = data.permissions || [];
@@ -1044,7 +1052,11 @@ function renderRolePermissionEditor() {
         <h3>${current.label}</h3>
         <p class="hint">${current.role}</p>
       </div>
-      <button class="button" id="close-role-permissions">Close</button>
+      <button class="button" id="close-role-permissions">Clear</button>
+    </div>
+    <div class="chip-list security-editor-meta">
+      <span class="chip">${current.permissions.length} permissions</span>
+      <span class="chip">${current.hasKey ? "key set" : "key missing"}</span>
     </div>
     <div class="permission-grid">
       ${permissions.map((permission) => `
