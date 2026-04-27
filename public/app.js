@@ -597,19 +597,9 @@ async function renderAdminSection(sectionKey) {
     return;
   }
   if (sectionKey === "security") {
-    renderAdminHead("Security and access", "Security roles", "Control which workspaces each staff role can use, then manage the accounts assigned to those roles.");
+    renderAdminHead("Security and access", "Security users", "Manage staff accounts here. Role permissions stay available from the roles popup.");
     document.querySelector("#admin-page-content").innerHTML = `
-      <section class="security-shell grid two">
-        <div class="panel">
-          <div class="section-title">
-            <div>
-              <h2>Security Roles</h2>
-              <p class="hint">Click a role card to open the permission popup.</p>
-            </div>
-            <button class="button" id="refresh-staff-roles">Refresh</button>
-          </div>
-          <div id="staff-roles-grid" class="security-card-grid"></div>
-        </div>
+      <section class="security-shell">
         <div class="panel">
           <div class="section-title">
             <div>
@@ -618,6 +608,7 @@ async function renderAdminSection(sectionKey) {
             </div>
             <div class="actions wrap">
               <button class="button" id="refresh-staff-users">Refresh</button>
+              <button class="button" id="open-staff-roles" type="button">Roles</button>
               <button class="button primary" id="new-staff-user-button" type="button">+</button>
             </div>
           </div>
@@ -625,10 +616,10 @@ async function renderAdminSection(sectionKey) {
         </div>
       </section>
     `;
-    document.querySelector("#refresh-staff-roles").addEventListener("click", refreshStaffRoles);
     document.querySelector("#refresh-staff-users").addEventListener("click", refreshStaffUsers);
+    document.querySelector("#open-staff-roles").addEventListener("click", openStaffRolesModal);
     document.querySelector("#new-staff-user-button").addEventListener("click", openCreateStaffUserModal);
-    await Promise.all([refreshStaffRoles(), refreshStaffUsers()]);
+    await refreshStaffUsers();
     return;
   }
   if (sectionKey === "reports") {
@@ -1058,6 +1049,30 @@ async function refreshStaffRoles() {
   grid.innerHTML = data.roles.map((role) => securityRoleCard(role)).join("");
   grid.querySelectorAll("[data-role]").forEach((cardEl) => {
     cardEl.addEventListener("click", () => openRolePermissions(cardEl.dataset.role));
+  });
+}
+
+async function openStaffRolesModal() {
+  const data = state.staffRoleData || await api("/api/admin/settings/staff-roles");
+  state.staffRoleData = data;
+  openSecurityModal(`
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Security roles</p>
+        <h2>Role permissions</h2>
+        <p class="hint">Select a role card to edit permissions or rotate its key.</p>
+      </div>
+      <button class="button" data-close-security-modal>Close</button>
+    </div>
+    <div class="security-card-grid">
+      ${data.roles.map((role) => securityRoleCard(role)).join("")}
+    </div>
+  `);
+  document.querySelectorAll("#security-modal [data-role]").forEach((cardEl) => {
+    cardEl.addEventListener("click", () => {
+      closeSecurityModal();
+      openRolePermissions(cardEl.dataset.role);
+    });
   });
 }
 
