@@ -1596,43 +1596,42 @@ async function refreshQrGenerate() {
   bindQrCardActions(grid);
 }
 
-function openQrPreviewWindow() {
+function closeQrPreviewModal() {
+  document.querySelector("#qr-preview-modal")?.remove();
+}
+
+function openQrPreviewModal() {
   const tokens = state.qrDraftTokens || [];
   if (!tokens.length) {
     alert("Generate a QR batch first.");
     return;
   }
-  const preview = window.open("", "_blank", "noopener,noreferrer,width=1200,height=900");
-  if (!preview) {
-    alert("Popup blocked. Allow popups to open the print preview.");
-    return;
-  }
-  preview.document.write(`
-    <!doctype html>
-    <html>
-      <head>
-        <title>QR Preview</title>
-        <link rel="stylesheet" href="/styles.css">
-        <style>
-          body { background: #fff; padding: 18px; }
-          .topbar, .admin-shell, .page-head, .panel, .button, .actions, nav, input, select { display: none !important; }
-          .qr-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
-          .qr-card { padding: 0; border: 0; background: transparent; }
-          .qr-card > :not(.qr-image):not(.qr-box) { display: none !important; }
-          .qr-card .qr-image, .qr-card .qr-box { margin: 0; border: 0; padding: 0; background: transparent; }
-          .qr-box { font-size: 0; }
-        </style>
-      </head>
-      <body>
-        <section class="qr-grid">
+  closeQrPreviewModal();
+  document.body.insertAdjacentHTML("beforeend", `
+    <div class="qr-preview-modal" id="qr-preview-modal">
+      <div class="qr-preview-panel">
+        <div class="section-title qr-preview-toolbar">
+          <div>
+            <h2>Print preview</h2>
+            <p class="hint">Review the sheet before printing or saving the batch.</p>
+          </div>
+          <div class="actions wrap">
+            <button class="button" type="button" data-close-qr-preview>Close</button>
+            <button class="button primary" type="button" data-print-qr-preview>Print</button>
+          </div>
+        </div>
+        <section class="qr-grid qr-preview-sheet">
           ${tokens.map((qr) => qrCard(qr, { draft: true, preview: true })).join("")}
         </section>
-      </body>
-    </html>
+      </div>
+    </div>
   `);
-  preview.document.close();
-  preview.focus();
-  preview.print();
+  const overlay = document.querySelector("#qr-preview-modal");
+  overlay.addEventListener("click", (event) => {
+    if (event.target.id === "qr-preview-modal") closeQrPreviewModal();
+  });
+  overlay.querySelector("[data-close-qr-preview]")?.addEventListener("click", closeQrPreviewModal);
+  overlay.querySelector("[data-print-qr-preview]")?.addEventListener("click", () => window.print());
 }
 
 async function commitQrDrafts(tokens, options = {}) {
@@ -1708,7 +1707,7 @@ async function qrGenerateView() {
     state.qrDraftTokens = drafts;
     await refreshQrGenerate();
   });
-  document.querySelector("#preview-qr-batch").addEventListener("click", openQrPreviewWindow);
+  document.querySelector("#preview-qr-batch").addEventListener("click", openQrPreviewModal);
   document.querySelector("#commit-qr-batch").addEventListener("click", () => commitQrDrafts(null, { printAfter: true }));
   document.querySelector("#rebase-qr").addEventListener("click", async () => {
     const publicBaseUrl = state.config?.publicBaseUrl || "";
