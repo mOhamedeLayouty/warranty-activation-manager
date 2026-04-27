@@ -1301,13 +1301,16 @@ function bindAdminSidebar(activePath) {
     const isQrLink = href === "/qr/new" || href === "/qr/manage";
     const isAuditorLink = href === "/auditor";
     const isPdiLink = href === "/pdi";
+    const isReportChildLink = href.startsWith("/admin/reports/") && href !== "/admin/reports";
     const visible = isQrLink
       ? canAccessQrWorkspace()
       : isAuditorLink
         ? hasPermission("activations.review")
       : isPdiLink
         ? hasPermission("pdi.link")
-        : (!matchedSection || canAccessAdminSection(matchedSection));
+        : isReportChildLink
+          ? hasPermission("reports.view")
+          : (!matchedSection || canAccessAdminSection(matchedSection));
     const isReportsLink = href === "/admin/reports" && activePath.startsWith("/admin/reports");
     link.style.display = visible ? "" : "none";
     link.classList.toggle("active", href === activePath || isReportsLink);

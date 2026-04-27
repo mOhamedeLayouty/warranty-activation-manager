@@ -215,6 +215,14 @@ main {
   margin: 22px 0;
 }
 
+.admin-sidebar-subnav {
+  display: grid;
+  gap: 6px;
+  margin: -2px 0 8px 12px;
+  padding-left: 12px;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 .admin-sidebar-nav a {
   padding: 12px 14px;
   color: var(--sidebar-ink);
@@ -232,6 +240,12 @@ main {
   color: #fff;
   border-color: rgba(162, 149, 255, 0.3);
   background: rgba(98, 70, 234, 0.32);
+}
+
+.admin-sidebar-subnav a {
+  padding: 10px 12px;
+  font-size: 14px;
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .admin-sidebar-note {
