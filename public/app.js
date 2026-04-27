@@ -47,7 +47,7 @@ const REPORT_PAGES = {
   cars: { path: "/admin/reports/cars", label: "Cars" },
   customers: { path: "/admin/reports/customers", label: "Customers" },
   qr: { path: "/admin/reports/qr", label: "QR" },
-  audit: { path: "/admin/reports/audit", label: "Audit" },
+  auditor: { path: "/admin/reports/auditor", label: "Auditor" },
 };
 
 const DOC_LABELS = {
@@ -284,7 +284,7 @@ function reportPageFromPath(path) {
   if (path === "/admin/reports/cars") return "cars";
   if (path === "/admin/reports/customers") return "customers";
   if (path === "/admin/reports/qr") return "qr";
-  if (path === "/admin/reports/audit") return "audit";
+  if (path === "/admin/reports/auditor") return "auditor";
   return "home";
 }
 
@@ -294,7 +294,7 @@ function reportPageTitle(page) {
     cars: "Cars report",
     customers: "Customer report",
     qr: "QR report",
-    audit: "Audit log",
+    auditor: "Auditor report",
   }[page] || "Reports";
 }
 
@@ -304,7 +304,7 @@ function reportPageDescription(page) {
     cars: "Filter cars and see activation status beside each vehicle record.",
     customers: "Filter customers by activation and WhatsApp state.",
     qr: "Filter printed QR tokens by status and link state.",
-    audit: "Filter the audit trail by actor or action before export.",
+    auditor: "See auditor work, reviewer notes, and reviewed fields before export.",
   }[page] || "";
 }
 
@@ -1229,16 +1229,16 @@ async function renderAdminSection(sectionKey) {
         <div class="report-panel">
           <div class="section-title">
             <div>
-              <h3>Audit log</h3>
+              <h3>Auditor report</h3>
               <p class="hint">Search by actor, action, or metadata.</p>
             </div>
             <div class="actions wrap">
-              ${canExportReports ? `<button class="button primary" id="export-audit-xlsx">Export XLSX</button>` : ""}
+              ${canExportReports ? `<button class="button primary" id="export-auditor-xlsx">Export XLSX</button>` : ""}
             </div>
           </div>
           <div class="report-filters">
-            <input id="report-audit-search" placeholder="Search actor, action, or metadata" />
-            <select id="report-audit-action">
+            <input id="report-auditor-search" placeholder="Search actor, action, or metadata" />
+            <select id="report-auditor-decision">
               <option value="">All actions</option>
               <option value="car_saved">Car saved</option>
               <option value="cars_imported">Cars imported</option>
@@ -1263,8 +1263,8 @@ async function renderAdminSection(sectionKey) {
       "#report-qr-search",
       "#report-qr-status",
       "#report-qr-linked",
-      "#report-audit-search",
-      "#report-audit-action",
+      "#report-auditor-search",
+      "#report-auditor-decision",
     ];
     reportInputs.forEach((selector) => {
       document.querySelector(selector)?.addEventListener("input", refreshAdminReports);
@@ -1285,9 +1285,11 @@ async function renderAdminSection(sectionKey) {
       status: document.querySelector("#report-qr-status")?.value,
       linked: document.querySelector("#report-qr-linked")?.value,
     })}`, "qr-report.xlsx"));
-    document.querySelector("#export-audit-xlsx")?.addEventListener("click", () => downloadWithStaff(`/api/admin/export/reports/audit.xlsx?${reportQueryString({
-      q: document.querySelector("#report-audit-search")?.value,
-      action: document.querySelector("#report-audit-action")?.value,
+    document.querySelector("#export-auditor-xlsx")?.addEventListener("click", () => downloadWithStaff(`/api/admin/export/reports/auditor.xlsx?${reportQueryString({
+      q: document.querySelector("#report-auditor-search")?.value,
+      decision: document.querySelector("#report-auditor-decision")?.value,
+      reviewer: document.querySelector("#report-auditor-reviewer")?.value,
+      status: document.querySelector("#report-auditor-status")?.value,
     })}`, "audit-report.xlsx"));
     document.querySelector("#refresh-reports").addEventListener("click", refreshAdminReports);
     await refreshAdminReports();
@@ -1773,6 +1775,41 @@ function filterAuditReportData(auditLog, filters) {
   });
 }
 
+function filterAuditorReportData(activations, filters) {
+  const q = String(filters.q || "").trim().toLowerCase();
+  const decision = String(filters.decision || "").trim();
+  const reviewer = String(filters.reviewer || "").trim();
+  const status = String(filters.status || "").trim();
+  return activations.filter((activation) => {
+    const review = activation.review || {};
+    const auditor = activation.auditor || {};
+    if (!review.editedAt && !auditor.decidedAt) return false;
+    const customer = review.customer || activation.customer || {};
+    const car = review.car || activation.car || {};
+    const haystack = [
+      activation.id,
+      activation.vin,
+      activation.status,
+      auditor.by,
+      auditor.notes,
+      review.notes,
+      customer.name,
+      customer.phone,
+      customer.email,
+      customer.address,
+      car.brand,
+      car.model,
+      car.year,
+      JSON.stringify(review.ocr || {}),
+    ].join(" ").toLowerCase();
+    if (q && !haystack.includes(q)) return false;
+    if (decision && (activation.status || "") !== decision) return false;
+    if (reviewer && String(auditor.by || "").trim().toLowerCase() !== reviewer) return false;
+    if (status && String(activation.status || "").trim() !== status) return false;
+    return true;
+  });
+}
+
 async function renderReportsWorkspace() {
   const page = state.reportPage || "home";
   const canExportReports = hasPermission("reports.export");
@@ -1980,36 +2017,72 @@ async function renderReportsWorkspace() {
         ]);
       },
     },
-    audit: {
-      title: "Audit log",
-      hint: "Search by actor, action, or metadata.",
+    auditor: {
+      title: "Auditor report",
+      hint: "Review the auditor's work, edited fields, notes, and decisions.",
       filters: `
-        <input id="report-audit-search" placeholder="Search actor, action, or metadata" />
-        <select id="report-audit-action">
-          <option value="">All actions</option>
-          <option value="car_saved">Car saved</option>
-          <option value="cars_imported">Cars imported</option>
-          <option value="qr_batch_committed">QR batch committed</option>
-          <option value="activation_created">Activation created</option>
-          <option value="activation_review_saved">Review saved</option>
-          <option value="activation_approved">Activation approved</option>
-          <option value="activation_rejected">Activation rejected</option>
+        <input id="report-auditor-search" placeholder="Search activation, VIN, reviewer, or notes" />
+        <select id="report-auditor-decision">
+          <option value="">All decisions</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+        </select>
+        <input id="report-auditor-reviewer" placeholder="Reviewer username" />
+        <select id="report-auditor-status">
+          <option value="">All activation statuses</option>
+          <option value="pending_auditor_review">Pending review</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
         </select>
       `,
-      export: () => `/api/admin/export/reports/audit.xlsx?${reportQueryString({
-        q: document.querySelector("#report-audit-search")?.value,
-        action: document.querySelector("#report-audit-action")?.value,
+      export: () => `/api/admin/export/reports/auditor.xlsx?${reportQueryString({
+        q: document.querySelector("#report-auditor-search")?.value,
+        decision: document.querySelector("#report-auditor-decision")?.value,
+        reviewer: document.querySelector("#report-auditor-reviewer")?.value,
+        status: document.querySelector("#report-auditor-status")?.value,
       })}`,
       table: () => {
-        const filtered = filterAuditReportData(auditLog, {
-          q: document.querySelector("#report-audit-search")?.value,
-          action: document.querySelector("#report-audit-action")?.value,
+        const filtered = filterAuditorReportData(activations, {
+          q: document.querySelector("#report-auditor-search")?.value,
+          decision: document.querySelector("#report-auditor-decision")?.value,
+          reviewer: document.querySelector("#report-auditor-reviewer")?.value,
+          status: document.querySelector("#report-auditor-status")?.value,
         });
-        return table(filtered.slice(0, 30), [
-          { label: "When", render: (r) => reportValue(r.createdAt) },
-          { label: "Actor", render: (r) => reportValue(r.actor) },
-          { label: "Action", render: (r) => reportValue(r.action) },
-          { label: "Details", render: (r) => `<small>${reportValue(JSON.stringify(r.meta || {}), "<span class='hint'>-</span>")}</small>` },
+        return table(filtered.map((activation) => {
+          const review = activation.review || {};
+          const auditor = activation.auditor || {};
+          const customer = review.customer || activation.customer || {};
+          const car = review.car || cars.find((item) => item.vin === activation.vin) || {};
+          const original = review.original || {};
+          const changedCount = ["customer", "car", "ocr"].reduce((count, section) => {
+            const originalSection = original[section] || {};
+            const reviewSection = review[section] || {};
+            return count + Object.keys(reviewSection).filter((key) => String(reviewSection[key] ?? "") !== String(originalSection[key] ?? "")).length;
+          }, 0);
+          return {
+            id: activation.id,
+            vin: activation.vin,
+            reviewer: auditor.by || review.by || "",
+            decision: activation.status,
+            reviewedAt: review.editedAt || "",
+            decidedAt: auditor.decidedAt || "",
+            notes: auditor.notes || review.notes || "",
+            changedCount,
+            customerName: customer.name || "",
+            customerPhone: customer.phone || "",
+            car: `${car.brand || ""} ${car.model || ""} ${car.year || ""}`.trim(),
+          };
+        }), [
+          { label: "Activation ID", render: (r) => reportValue(r.id) },
+          { label: "VIN", render: (r) => reportValue(r.vin) },
+          { label: "Reviewer", render: (r) => reportValue(r.reviewer) },
+          { label: "Decision", render: (r) => reportStatusChip(r.decision) },
+          { label: "Reviewed at", render: (r) => reportValue(r.reviewedAt) },
+          { label: "Decided at", render: (r) => reportValue(r.decidedAt) },
+          { label: "Changed fields", render: (r) => reportValue(r.changedCount) },
+          { label: "Customer", render: (r) => `${reportValue(r.customerName)}<br>${reportValue(r.customerPhone)}` },
+          { label: "Car", render: (r) => reportValue(r.car) },
+          { label: "Notes", render: (r) => `<small>${reportValue(r.notes, "<span class='hint'>-</span>")}</small>` },
         ]);
       },
     },
@@ -2055,7 +2128,7 @@ async function renderReportsWorkspace() {
     cars: ["#report-cars-search", "#report-cars-activation", "#report-cars-status"],
     customers: ["#report-customers-search", "#report-customers-status", "#report-customers-whatsapp"],
     qr: ["#report-qr-search", "#report-qr-status", "#report-qr-linked"],
-    audit: ["#report-audit-search", "#report-audit-action"],
+    auditor: ["#report-auditor-search", "#report-auditor-decision", "#report-auditor-reviewer", "#report-auditor-status"],
   }[page] || [];
   inputIds.forEach((selector) => {
     document.querySelector(selector)?.addEventListener("input", refresh);
@@ -3074,7 +3147,7 @@ async function route() {
     "/admin/reports/cars": "reports",
     "/admin/reports/customers": "reports",
     "/admin/reports/qr": "reports",
-    "/admin/reports/audit": "reports",
+    "/admin/reports/auditor": "reports",
   }[path] || (path.startsWith("/admin/reports/") ? "reports" : undefined);
   if (path === "/login") {
     if (current?.role) return navigate(rolePath(current.role));

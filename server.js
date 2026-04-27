@@ -2206,24 +2206,52 @@ async function handleApi(req, res, url) {
     }]);
   }
 
-  if (route === "/api/admin/export/reports/audit.xlsx" && method === "GET") {
+  if ((route === "/api/admin/export/reports/auditor.xlsx" || route === "/api/admin/export/reports/audit.xlsx") && method === "GET") {
     if (!requirePermission(req, res, db, "reports.export")) return;
-    const rows = filteredAuditReport(db, {
+    const rows = filteredAuditorReport(db, {
       q: url.searchParams.get("q") || "",
-      action: url.searchParams.get("action") || "",
-    }).map((item) => ({
-      createdAt: item.createdAt,
-      actor: item.actor,
-      action: item.action,
-      meta: JSON.stringify(item.meta || {}),
-    }));
-    return sendWorkbook(res, "audit-report.xlsx", [{
-      name: "Audit Log",
+      decision: url.searchParams.get("decision") || "",
+      reviewer: url.searchParams.get("reviewer") || "",
+      status: url.searchParams.get("status") || "",
+    }).map((activation) => {
+      const review = activation.review || {};
+      const auditor = activation.auditor || {};
+      const customer = review.customer || activation.customer || {};
+      const car = review.car || db.cars.find((item) => item.vin === activation.vin) || {};
+      const original = review.original || {};
+      const changedFields = ["customer", "car", "ocr"].reduce((count, section) => {
+        const originalSection = original[section] || {};
+        const reviewSection = review[section] || {};
+        return count + Object.keys(reviewSection).filter((key) => String(reviewSection[key] ?? "") !== String(originalSection[key] ?? "")).length;
+      }, 0);
+      return {
+        activationId: activation.id,
+        vin: activation.vin,
+        reviewer: auditor.by || review.by || "",
+        decision: activation.status,
+        reviewedAt: review.editedAt || "",
+        decidedAt: auditor.decidedAt || "",
+        changedFields,
+        customerName: customer.name || "",
+        customerPhone: customer.phone || "",
+        car: `${car.brand || ""} ${car.model || ""} ${car.year || ""}`.trim(),
+        notes: auditor.notes || review.notes || "",
+      };
+    });
+    return sendWorkbook(res, "auditor-report.xlsx", [{
+      name: "Auditor Report",
       columns: [
-        { header: "When", key: "createdAt", width: 24 },
-        { header: "Actor", key: "actor", width: 18 },
-        { header: "Action", key: "action", width: 24 },
-        { header: "Details", key: "meta", width: 60 },
+        { header: "Activation ID", key: "activationId", width: 24 },
+        { header: "VIN", key: "vin", width: 20 },
+        { header: "Reviewer", key: "reviewer", width: 18 },
+        { header: "Decision", key: "decision", width: 16 },
+        { header: "Reviewed at", key: "reviewedAt", width: 24 },
+        { header: "Decided at", key: "decidedAt", width: 24 },
+        { header: "Changed fields", key: "changedFields", width: 16 },
+        { header: "Customer name", key: "customerName", width: 24 },
+        { header: "Customer phone", key: "customerPhone", width: 18 },
+        { header: "Car", key: "car", width: 28 },
+        { header: "Notes", key: "notes", width: 40 },
       ],
       rows,
     }]);
@@ -2487,7 +2515,7 @@ async function handleApi(req, res, url) {
 
 function serveStatic(req, res, url) {
   let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
-  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/reports", "/admin/reports/cars", "/admin/reports/customers", "/admin/reports/qr", "/admin/reports/audit", "/auditor", "/qr", "/qr/new", "/qr/manage", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
+  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/reports", "/admin/reports/cars", "/admin/reports/customers", "/admin/reports/qr", "/admin/reports/auditor", "/admin/reports/audit", "/auditor", "/qr", "/qr/new", "/qr/manage", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
   if (filePath.startsWith("/uploads/")) {
     const uploadPath = path.normalize(path.join(ROOT, filePath));
     if (!uploadPath.startsWith(UPLOAD_DIR)) return text(res, 403, "Forbidden");
