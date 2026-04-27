@@ -1677,7 +1677,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/cars" && method === "GET") {
-    if (!requirePermission(req, res, db, "catalog.view") && !requireStaff(req, res, db, ["admin", "auditor", "pdi"])) return;
+    if (!requirePermission(req, res, db, "catalog.view")) return;
     return json(res, 200, db.cars);
   }
 

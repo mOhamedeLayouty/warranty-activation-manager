@@ -192,6 +192,10 @@ function canAccessAdminSection(sectionKey) {
   return hasPermission(permission);
 }
 
+function canEditCatalog() {
+  return hasPermission("catalog.edit");
+}
+
 async function ensureStaff(role) {
   const current = state.session || await fetchSessionUser();
   if (current?.role === role) return true;
@@ -431,6 +435,7 @@ async function renderAdminSection(sectionKey) {
     return;
   }
   if (sectionKey === "import") {
+    const editCatalog = canEditCatalog();
     renderAdminHead("Master data", "Import cars data", "Upload the car master Excel sheet or add one vehicle manually and save it into the system.");
     document.querySelector("#admin-page-content").innerHTML = `
       <section class="grid two">
@@ -441,18 +446,18 @@ async function renderAdminSection(sectionKey) {
               <p class="hint">Upload an Excel file with columns like vin, engineNumber, brand, model, year, color, warrantyMonths.</p>
             </div>
           </div>
-          <input id="cars-xlsx-file" type="file" accept=".xlsx,.xls" />
-          <div class="actions">
-            <button class="button primary" id="import-cars-file">Import Excel file</button>
-            <button class="button" id="download-template">Download XLSX template</button>
-          </div>
+          ${editCatalog ? `
+            <input id="cars-xlsx-file" type="file" accept=".xlsx,.xls" />
+            <div class="actions">
+              <button class="button primary" id="import-cars-file">Import Excel file</button>
+              <button class="button" id="download-template">Download XLSX template</button>
+            </div>
+          ` : `<p class="hint">This role can view catalog data but cannot import or edit records.</p>`}
         </div>
         <div class="panel">
           <h2>Manual Car Data</h2>
           <p class="hint">Add one vehicle record manually when the Excel sheet is not ready.</p>
-          <div class="actions">
-            <button class="button primary" id="open-car-modal">Add car manually</button>
-          </div>
+          ${editCatalog ? `<div class="actions"><button class="button primary" id="open-car-modal">Add car manually</button></div>` : `<p class="hint">Manual car creation is disabled for this role.</p>`}
         </div>
       </section>
       <section class="panel">
@@ -463,23 +468,28 @@ async function renderAdminSection(sectionKey) {
         <div id="cars-table" class="table"></div>
       </section>
     `;
-    document.querySelector("#import-cars-file").addEventListener("click", importCarsWorkbook);
-    document.querySelector("#download-template").addEventListener("click", downloadCarsTemplate);
-    document.querySelector("#open-car-modal").addEventListener("click", openManualCarModal);
+    if (editCatalog) {
+      document.querySelector("#import-cars-file").addEventListener("click", importCarsWorkbook);
+      document.querySelector("#download-template").addEventListener("click", downloadCarsTemplate);
+      document.querySelector("#open-car-modal").addEventListener("click", openManualCarModal);
+    }
     document.querySelector("#refresh-cars-preview").addEventListener("click", refreshCarsTable);
     await refreshCarsTable();
     return;
   }
   if (sectionKey === "brands") {
+    const editCatalog = canEditCatalog();
     renderAdminHead("Catalog settings", "Brands", "Create and manage the brand list used by admin settings and model mapping.");
     document.querySelector("#admin-page-content").innerHTML = `
       <section class="grid two">
         <div class="panel">
           <h2>Add brand</h2>
-          <input id="brand-name" placeholder="Brand name" />
-          <div class="actions">
-            <button class="button primary" id="save-brand">Save brand</button>
-          </div>
+          ${editCatalog ? `
+            <input id="brand-name" placeholder="Brand name" />
+            <div class="actions">
+              <button class="button primary" id="save-brand">Save brand</button>
+            </div>
+          ` : `<p class="hint">Brand edits are disabled for this role.</p>`}
           <div id="brand-result"></div>
         </div>
         <div class="panel">
@@ -491,23 +501,26 @@ async function renderAdminSection(sectionKey) {
         </div>
       </section>
     `;
-    document.querySelector("#save-brand").addEventListener("click", saveBrand);
+    if (editCatalog) document.querySelector("#save-brand").addEventListener("click", saveBrand);
     document.querySelector("#refresh-brands").addEventListener("click", refreshBrandsPage);
     await refreshBrandsPage();
     return;
   }
   if (sectionKey === "models") {
+    const editCatalog = canEditCatalog();
     renderAdminHead("Catalog settings", "Models", "Link every model to a brand and define the owner manual for that model.");
     document.querySelector("#admin-page-content").innerHTML = `
       <section class="grid two">
         <div class="panel">
           <h2>Add model</h2>
-          <select id="model-brand"></select>
-          <input id="model-name" placeholder="Model name" />
-          <input id="model-manual-file" type="file" accept="application/pdf,.pdf" />
-          <div class="actions">
-            <button class="button primary" id="save-model">Save model</button>
-          </div>
+          ${editCatalog ? `
+            <select id="model-brand"></select>
+            <input id="model-name" placeholder="Model name" />
+            <input id="model-manual-file" type="file" accept="application/pdf,.pdf" />
+            <div class="actions">
+              <button class="button primary" id="save-model">Save model</button>
+            </div>
+          ` : `<p class="hint">Model edits are disabled for this role.</p>`}
           <div id="model-result"></div>
         </div>
         <div class="panel">
@@ -519,7 +532,7 @@ async function renderAdminSection(sectionKey) {
         </div>
       </section>
     `;
-    document.querySelector("#save-model").addEventListener("click", saveModel);
+    if (editCatalog) document.querySelector("#save-model").addEventListener("click", saveModel);
     document.querySelector("#refresh-models").addEventListener("click", refreshModelsPage);
     await refreshModelsPage();
     return;
@@ -683,14 +696,19 @@ async function refreshCarsTable() {
 
 async function refreshBrandsPage() {
   const data = await api("/api/admin/settings/brands");
+  const editCatalog = canEditCatalog();
   document.querySelector("#brands-table").innerHTML = table(data.brands, [
     { label: "Brand", key: "name" },
     { label: "Updated", key: "updatedAt" },
-    { label: "Action", render: (item) => `<button class="button danger" onclick="deleteBrand('${item.id}')">Delete</button>` },
+    { label: "Action", render: (item) => editCatalog ? `<button class="button danger" onclick="deleteBrand('${item.id}')">Delete</button>` : "<span class='hint'>View only</span>" },
   ]);
 }
 
 async function saveBrand() {
+  if (!canEditCatalog()) {
+    document.querySelector("#brand-result").innerHTML = renderErrorBlock("This role cannot edit catalog data");
+    return;
+  }
   try {
     const data = await api("/api/admin/settings/brands/save", {
       method: "POST",
@@ -705,6 +723,7 @@ async function saveBrand() {
 }
 
 window.deleteBrand = async function deleteBrand(id) {
+  if (!canEditCatalog()) return alert("This role cannot edit catalog data");
   if (!confirm("Delete this brand?")) return;
   try {
     await api("/api/admin/settings/brands/delete", {
@@ -719,6 +738,7 @@ window.deleteBrand = async function deleteBrand(id) {
 
 async function refreshModelsPage() {
   const data = await api("/api/admin/settings/models");
+  const editCatalog = canEditCatalog();
   const brandSelect = document.querySelector("#model-brand");
   if (brandSelect) {
     brandSelect.innerHTML = `<option value="">Select brand</option>${data.brands.map((brand) => `<option value="${brand.id}">${brand.name}</option>`).join("")}`;
@@ -728,11 +748,15 @@ async function refreshModelsPage() {
     { label: "Model", key: "name" },
     { label: "Owner manual", render: (item) => item.manualUrl ? `<a href="${item.manualUrl}" target="_blank" rel="noreferrer">${item.manualFileName || "Open PDF"}</a>` : "<span class='hint'>none</span>" },
     { label: "Updated", key: "updatedAt" },
-    { label: "Action", render: (item) => `<button class="button danger" onclick="deleteModel('${item.id}')">Delete</button>` },
+    { label: "Action", render: (item) => editCatalog ? `<button class="button danger" onclick="deleteModel('${item.id}')">Delete</button>` : "<span class='hint'>View only</span>" },
   ]);
 }
 
 async function saveModel() {
+  if (!canEditCatalog()) {
+    document.querySelector("#model-result").innerHTML = renderErrorBlock("This role cannot edit catalog data");
+    return;
+  }
   try {
     const file = document.querySelector("#model-manual-file").files?.[0];
     const manualFileDataUrl = file ? await readFileAsDataUrl(file) : "";
@@ -755,6 +779,7 @@ async function saveModel() {
 }
 
 window.deleteModel = async function deleteModel(id) {
+  if (!canEditCatalog()) return alert("This role cannot edit catalog data");
   if (!confirm("Delete this model?")) return;
   try {
     await api("/api/admin/settings/models/delete", {
@@ -768,6 +793,10 @@ window.deleteModel = async function deleteModel(id) {
 };
 
 async function importCarsWorkbook() {
+  if (!canEditCatalog()) {
+    alert("This role cannot edit catalog data");
+    return;
+  }
   const file = document.querySelector("#cars-xlsx-file").files?.[0];
   if (!file) {
     alert("Choose an Excel file first.");
@@ -799,11 +828,20 @@ function arrayBufferToBase64(buffer) {
 }
 
 function downloadCarsTemplate(event) {
+  if (!canEditCatalog()) {
+    event.preventDefault();
+    alert("This role cannot edit catalog data");
+    return;
+  }
   event.preventDefault();
   downloadWithStaff("/api/admin/cars/template.xlsx", "cars-template.xlsx");
 }
 
 function openManualCarModal() {
+  if (!canEditCatalog()) {
+    alert("This role cannot edit catalog data");
+    return;
+  }
   document.body.insertAdjacentHTML("beforeend", document.querySelector("#car-modal-template").innerHTML);
   document.querySelector("#close-car-modal").addEventListener("click", closeManualCarModal);
   document.querySelector("#car-modal").addEventListener("click", (event) => {
@@ -820,6 +858,10 @@ function closeManualCarModal() {
 }
 
 async function saveManualCar() {
+  if (!canEditCatalog()) {
+    document.querySelector("#manual-car-result").innerHTML = renderErrorBlock("This role cannot edit catalog data");
+    return;
+  }
   const vin = document.querySelector("#manual-car-vin").value.trim();
   const engineNumber = document.querySelector("#manual-car-engine").value.trim();
   const brandSelect = document.querySelector("#manual-car-brand");
@@ -866,6 +908,7 @@ async function saveManualCar() {
 }
 
 async function loadManualCarOptions() {
+  if (!canEditCatalog()) throw new Error("This role cannot edit catalog data");
   const data = await api("/api/admin/settings/models");
   const brandSelect = document.querySelector("#manual-car-brand");
   const modelSelect = document.querySelector("#manual-car-model");
