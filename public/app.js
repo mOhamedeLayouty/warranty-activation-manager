@@ -1215,14 +1215,17 @@ function openStaffUserModal(userId) {
     </div>
     <div class="actions wrap">
       <button class="button" id="reset-staff-password">Reset password</button>
+      <button class="button" id="change-staff-password">Change password</button>
       <button class="button danger" id="delete-staff-user">Delete user</button>
       <button class="button primary" id="save-staff-user">Save changes</button>
     </div>
     <div id="staff-user-result"></div>
   `);
   document.querySelector("#save-staff-user").addEventListener("click", saveStaffUserEdit);
+  document.querySelector("#change-staff-password").addEventListener("click", openChangeStaffPasswordModal);
   document.querySelector("#reset-staff-password").addEventListener("click", async () => {
     await resetStaffPassword(userId);
+    await refreshStaffUsers();
     closeSecurityModal();
     openStaffUserModal(userId);
   });
@@ -1253,6 +1256,46 @@ async function createStaffUser() {
   } catch (error) {
     document.querySelector("#staff-user-result").innerHTML = `<p class="error">${error.message}</p>`;
   }
+}
+
+function openChangeStaffPasswordModal() {
+  const userId = state.securityModal?.userId;
+  if (!userId) return;
+  openSecurityModal(`
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Change password</p>
+        <h2>Set a new password</h2>
+        <p class="hint">This changes the login password and revokes active sessions for the user.</p>
+      </div>
+      <button class="button" data-close-security-modal>Close</button>
+    </div>
+    <input id="change-staff-password-input" type="password" placeholder="new password" />
+    <div class="actions wrap">
+      <button class="button primary" id="save-staff-password" type="button">Save password</button>
+    </div>
+    <div id="staff-user-result"></div>
+  `);
+  document.querySelector("#save-staff-password").addEventListener("click", async () => {
+    const password = document.querySelector("#change-staff-password-input").value;
+    if (!password) {
+      document.querySelector("#staff-user-result").innerHTML = `<p class="error">Password is required</p>`;
+      return;
+    }
+    try {
+      const result = await api("/api/admin/settings/staff-users/reset-password", {
+        method: "POST",
+        body: JSON.stringify({ userId, password }),
+      });
+      await refreshStaffUsers();
+      document.querySelector("#staff-user-result").innerHTML = card("Password changed", `
+        <pre>${result.password}</pre>
+        <p class="hint">Save this password now. It will not be shown again.</p>
+      `);
+    } catch (error) {
+      document.querySelector("#staff-user-result").innerHTML = `<p class="error">${error.message}</p>`;
+    }
+  });
 }
 
 async function saveStaffUserEdit() {
