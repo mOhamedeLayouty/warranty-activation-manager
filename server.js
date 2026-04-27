@@ -24,11 +24,32 @@ const STAFF_KEYS = {
   admin: process.env.ADMIN_KEY || "admin123",
   auditor: process.env.AUDITOR_KEY || "auditor123",
   pdi: process.env.PDI_KEY || "pdi123",
+  sales: process.env.SALES_KEY || "sales123",
 };
 const STAFF_ROLE_LABELS = {
   admin: "Admin",
   auditor: "Auditor",
   pdi: "PDI",
+  sales: "Logistics/Sales",
+};
+const STAFF_PERMISSION_LABELS = {
+  "catalog.view": "View car catalog",
+  "catalog.edit": "Edit car catalog",
+  "qr.view": "View QR workspace",
+  "qr.manage": "Generate and rebase QR",
+  "activations.view": "View activations",
+  "activations.review": "Approve or reject activations",
+  "reports.view": "View reports",
+  "reports.export": "Export reports",
+  "security.manage": "Manage staff and roles",
+  "pdi.link": "Link QR to VIN",
+};
+const ALL_STAFF_PERMISSIONS = Object.keys(STAFF_PERMISSION_LABELS);
+const STAFF_ROLE_DEFAULT_PERMISSIONS = {
+  admin: [...ALL_STAFF_PERMISSIONS],
+  auditor: ["activations.view", "activations.review", "reports.view"],
+  pdi: ["qr.view", "pdi.link"],
+  sales: ["catalog.view", "catalog.edit"],
 };
 
 const ROOT = __dirname;
@@ -73,11 +94,7 @@ function defaultStore() {
       authVersion: 1,
       brands: [],
       models: [],
-      staffRoles: Object.fromEntries(Object.entries(STAFF_KEYS).map(([role, key]) => [role, {
-        label: STAFF_ROLE_LABELS[role],
-        key,
-        updatedAt: createdAt,
-      }])),
+      staffRoles: Object.fromEntries(Object.entries(STAFF_KEYS).map(([role, key]) => [role, makeStaffRoleRecord(role, key, createdAt)])),
       staffUsers: [
         makeStaffUserRecord({
           username: "admin",
@@ -98,6 +115,13 @@ function defaultStore() {
           displayName: "PDI User",
           role: "pdi",
           password: STAFF_KEYS.pdi,
+          createdAt,
+        }),
+        makeStaffUserRecord({
+          username: "sales",
+          displayName: "Logistics Sales",
+          role: "sales",
+          password: STAFF_KEYS.sales,
           createdAt,
         }),
       ],
@@ -316,6 +340,22 @@ function requireStaff(req, res, db, roles) {
   return false;
 }
 
+function staffCan(req, db, permission) {
+  const sessionUser = getSessionUser(req, db);
+  if (sessionUser && roleHasPermission(db, sessionUser.role, permission)) return true;
+  const role = String(req.headers["x-wam-role"] || "");
+  const key = String(req.headers["x-wam-key"] || "");
+  return Boolean(role && key && getStaffKey(db, role) && key === getStaffKey(db, role) && roleHasPermission(db, role, permission));
+}
+
+function requirePermission(req, res, db, permission) {
+  if (staffCan(req, db, permission)) return true;
+  json(res, 401, {
+    error: `Staff permission required: ${permission}`,
+  });
+  return false;
+}
+
 function readBody(req, maxBytes = 25 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -406,6 +446,15 @@ function makeStaffUserRecord({ id, username, displayName, role, password, passwo
   };
 }
 
+function makeStaffRoleRecord(role, key, updatedAt = nowIso(), permissions = STAFF_ROLE_DEFAULT_PERMISSIONS[role] || []) {
+  return {
+    label: STAFF_ROLE_LABELS[role] || role,
+    key,
+    permissions: [...new Set(Array.isArray(permissions) ? permissions : [])],
+    updatedAt,
+  };
+}
+
 function normalizeDb(db) {
   const normalized = db || defaultStore();
   normalized.cars ||= [];
@@ -422,13 +471,13 @@ function normalizeDb(db) {
   normalized.settings.staffRoles ||= {};
   normalized.settings.staffUsers ||= [];
   for (const [role, fallbackKey] of Object.entries(STAFF_KEYS)) {
-    normalized.settings.staffRoles[role] ||= {
-      label: STAFF_ROLE_LABELS[role],
-      key: fallbackKey,
-      updatedAt: nowIso(),
-    };
-    normalized.settings.staffRoles[role].label ||= STAFF_ROLE_LABELS[role];
-    normalized.settings.staffRoles[role].key ||= fallbackKey;
+    const existingRole = normalized.settings.staffRoles[role] || {};
+    normalized.settings.staffRoles[role] = makeStaffRoleRecord(
+      role,
+      existingRole.key || fallbackKey,
+      existingRole.updatedAt || nowIso(),
+      Array.isArray(existingRole.permissions) ? existingRole.permissions : STAFF_ROLE_DEFAULT_PERMISSIONS[role],
+    );
   }
   const existingUsernames = new Set(normalized.settings.staffUsers.map((user) => String(user.username || "").toLowerCase()));
   for (const [role, fallbackKey] of Object.entries(STAFF_KEYS)) {
@@ -471,6 +520,20 @@ function getStaffKey(db, role) {
   return db.settings?.staffRoles?.[role]?.key || STAFF_KEYS[role] || "";
 }
 
+function getRolePermissions(db, role) {
+  if (role === "admin") return [...ALL_STAFF_PERMISSIONS];
+  const permissions = db.settings?.staffRoles?.[role]?.permissions;
+  if (Array.isArray(permissions)) {
+    return permissions.filter((permission) => STAFF_PERMISSION_LABELS[permission]);
+  }
+  return [...(STAFF_ROLE_DEFAULT_PERMISSIONS[role] || [])];
+}
+
+function roleHasPermission(db, role, permission) {
+  if (role === "admin") return true;
+  return getRolePermissions(db, role).includes(permission);
+}
+
 function getStaffUser(db, username) {
   return (db.settings?.staffUsers || []).find((user) => String(user.username || "").toLowerCase() === String(username || "").trim().toLowerCase()) || null;
 }
@@ -481,6 +544,7 @@ function publicStaffUsers(db) {
     username: user.username,
     displayName: user.displayName,
     role: user.role,
+    roleLabel: STAFF_ROLE_LABELS[user.role] || user.role,
     active: Boolean(user.active),
     updatedAt: user.updatedAt || "",
   }));
@@ -491,8 +555,24 @@ function publicStaffRoles(db) {
     role,
     label,
     hasKey: Boolean(getStaffKey(db, role)),
+    permissions: getRolePermissions(db, role),
     updatedAt: db.settings?.staffRoles?.[role]?.updatedAt || "",
   }));
+}
+
+function publicPermissions() {
+  return Object.entries(STAFF_PERMISSION_LABELS).map(([permission, label]) => ({
+    permission,
+    label,
+  }));
+}
+
+function roleHomePath(role) {
+  if (role === "sales") return "/admin/import";
+  if (role === "admin") return "/admin";
+  if (role === "auditor") return "/auditor";
+  if (role === "pdi") return "/pdi";
+  return "/login";
 }
 
 function publicBrands(db) {
@@ -1341,7 +1421,10 @@ async function handleApi(req, res, url) {
         username: user.username,
         displayName: user.displayName,
         role: user.role,
+        roleLabel: STAFF_ROLE_LABELS[user.role] || user.role,
+        permissions: getRolePermissions(db, user.role),
       },
+      homePath: roleHomePath(user.role),
       expiresInSeconds: STAFF_SESSION_SECONDS,
     }, {
       "Set-Cookie": staffCookie(session),
@@ -1358,6 +1441,8 @@ async function handleApi(req, res, url) {
         username: user.username,
         displayName: user.displayName,
         role: user.role,
+        roleLabel: STAFF_ROLE_LABELS[user.role] || user.role,
+        permissions: getRolePermissions(db, user.role),
       },
       expiresAt: new Date(session.exp * 1000).toISOString(),
     });
@@ -1382,7 +1467,27 @@ async function handleApi(req, res, url) {
     if (!requireStaff(req, res, db, ["admin"])) return;
     return json(res, 200, {
       roles: publicStaffRoles(db),
+      permissions: publicPermissions(),
       sessionHours: STAFF_SESSION_SECONDS / 3600,
+    });
+  }
+
+  if (route === "/api/admin/settings/staff-roles/permissions" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const role = String(payload.role || "");
+    if (!STAFF_ROLE_LABELS[role]) return json(res, 400, { error: "Unknown staff role" });
+    const permissions = Array.isArray(payload.permissions)
+      ? [...new Set(payload.permissions.map((permission) => String(permission)).filter((permission) => STAFF_PERMISSION_LABELS[permission]))]
+      : [];
+    db.settings.staffRoles[role] = makeStaffRoleRecord(role, getStaffKey(db, role), nowIso(), permissions);
+    log(db, "admin", "staff_role_permissions_updated", { role, permissions });
+    await writeDb(db);
+    return json(res, 200, {
+      role,
+      label: STAFF_ROLE_LABELS[role],
+      permissions: getRolePermissions(db, role),
+      updatedAt: db.settings.staffRoles[role].updatedAt,
     });
   }
 
@@ -1392,11 +1497,7 @@ async function handleApi(req, res, url) {
     const role = String(payload.role || "");
     if (!STAFF_ROLE_LABELS[role]) return json(res, 400, { error: "Unknown staff role" });
     const key = crypto.randomBytes(18).toString("hex");
-    db.settings.staffRoles[role] = {
-      label: STAFF_ROLE_LABELS[role],
-      key,
-      updatedAt: nowIso(),
-    };
+    db.settings.staffRoles[role] = makeStaffRoleRecord(role, key, nowIso(), getRolePermissions(db, role));
     const defaultUser = getStaffUser(db, role);
     if (defaultUser) {
       defaultUser.passwordHash = hashPassword(key);
@@ -1486,12 +1587,12 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/settings/brands" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.view")) return;
     return json(res, 200, { brands: publicBrands(db) });
   }
 
   if (route === "/api/admin/settings/brands/save" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.edit")) return;
     const payload = await readJson(req);
     const name = String(payload.name || "").trim();
     if (!name) return json(res, 400, { error: "Brand name is required" });
@@ -1509,7 +1610,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/settings/brands/delete" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.edit")) return;
     const payload = await readJson(req);
     if ((db.settings.models || []).some((item) => item.brandId === payload.id)) {
       return json(res, 409, { error: "Delete linked models before deleting this brand" });
@@ -1523,12 +1624,12 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/settings/models" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.view")) return;
     return json(res, 200, { brands: publicBrands(db), models: publicModels(db) });
   }
 
   if (route === "/api/admin/settings/models/save" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.edit")) return;
     const payload = await readJson(req);
     const brandId = String(payload.brandId || "");
     const name = String(payload.name || "").trim();
@@ -1564,7 +1665,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/settings/models/delete" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.edit")) return;
     const payload = await readJson(req);
     const index = (db.settings.models || []).findIndex((item) => item.id === payload.id);
     if (index < 0) return json(res, 404, { error: "Model not found" });
@@ -1576,12 +1677,12 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/cars" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin", "auditor", "pdi"])) return;
+    if (!requirePermission(req, res, db, "catalog.view") && !requireStaff(req, res, db, ["admin", "auditor", "pdi"])) return;
     return json(res, 200, db.cars);
   }
 
   if (route === "/api/admin/cars/template.xlsx" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.view")) return;
     const buffer = await buildCarsTemplateWorkbook(db);
     res.writeHead(200, {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1591,7 +1692,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/cars/import" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.edit")) return;
     const payload = await readJson(req);
     const rawCars = Array.isArray(payload.rows) ? payload.rows
       : payload.fileBase64 ? parseCarsWorkbook(payload.fileBase64)
@@ -1613,7 +1714,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/cars/save" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "catalog.edit")) return;
     const payload = await readJson(req);
     const car = toCarRecord(payload);
     if (!car.vin) return json(res, 400, { error: "VIN is required" });
@@ -1631,7 +1732,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/qr/generate" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "qr.manage")) return;
     const payload = await readJson(req);
     const count = Math.min(Math.max(Number(payload.count || 1), 1), 100);
     const generated = await Promise.all(Array.from({ length: count }, async () => {
@@ -1654,12 +1755,12 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/qr" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin", "pdi"])) return;
+    if (!requirePermission(req, res, db, "qr.view")) return;
     return json(res, 200, db.qrTokens);
   }
 
   if (route === "/api/admin/qr/rebase" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "qr.manage")) return;
     const payload = await readJson(req);
     const baseUrl = String(payload.publicBaseUrl || PUBLIC_BASE_URL).replace(/\/+$/, "");
     for (const qr of db.qrTokens) {
@@ -1674,17 +1775,17 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/activations" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin", "auditor"])) return;
+    if (!requirePermission(req, res, db, "activations.view")) return;
     return json(res, 200, db.activations);
   }
 
   if (route === "/api/admin/audit-log" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "security.manage")) return;
     return json(res, 200, db.auditLog);
   }
 
   if (route === "/api/admin/export/cars.csv" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "reports.export")) return;
     return csv(res, "cars.csv", [
       ["VIN", "Engine", "Brand", "Model", "Year", "Color", "WarrantyMonths", "Status"],
       ...db.cars.map((car) => [
@@ -1701,7 +1802,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/admin/export/activations.csv" && method === "GET") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
+    if (!requirePermission(req, res, db, "reports.export")) return;
     return csv(res, "activations.csv", [
       ["ActivationID", "VIN", "CustomerName", "Phone", "Status", "WhatsAppVerified", "CreatedAt", "ApprovedAt"],
       ...db.activations.map((activation) => [
@@ -1718,7 +1819,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/pdi/link" && method === "POST") {
-    if (!requireStaff(req, res, db, ["pdi", "admin"])) return;
+    if (!requirePermission(req, res, db, "pdi.link")) return;
     const payload = await readJson(req);
     const token = String(payload.token || "").trim();
     const vin = normalizeVin(payload.vin);
@@ -1857,7 +1958,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/auditor/decision" && method === "POST") {
-    if (!requireStaff(req, res, db, ["auditor", "admin"])) return;
+    if (!requirePermission(req, res, db, "activations.review")) return;
     const payload = await readJson(req);
     const activation = db.activations.find((item) => item.id === payload.activationId);
     if (!activation) return json(res, 404, { error: "Activation not found" });

@@ -6,27 +6,31 @@ const state = {
   documents: {},
   cameraStream: null,
   session: null,
+  staffRoleData: null,
+  rolePermissionEditor: null,
 };
 
 const ROLE_LABELS = {
   admin: "Admin",
   auditor: "Auditor",
   pdi: "PDI",
+  sales: "Logistics/Sales",
 };
 
 const ROLE_DESTINATIONS = {
   admin: "/admin",
   auditor: "/auditor",
   pdi: "/pdi",
+  sales: "/admin/import",
 };
 
 const ADMIN_SECTIONS = {
-  overview: { path: "/admin", label: "Overview" },
-  import: { path: "/admin/import", label: "Import Cars Data" },
-  brands: { path: "/admin/brands", label: "Brands" },
-  models: { path: "/admin/models", label: "Models" },
-  security: { path: "/admin/security", label: "Security Users" },
-  reports: { path: "/admin/reports", label: "Reports" },
+  overview: { path: "/admin", label: "Overview", permission: "admin.overview" },
+  import: { path: "/admin/import", label: "Import Cars Data", permission: "catalog.view" },
+  brands: { path: "/admin/brands", label: "Brands", permission: "catalog.view" },
+  models: { path: "/admin/models", label: "Models", permission: "catalog.view" },
+  security: { path: "/admin/security", label: "Security", permission: "security.manage" },
+  reports: { path: "/admin/reports", label: "Reports", permission: "reports.view" },
 };
 
 const DOC_LABELS = {
@@ -35,6 +39,20 @@ const DOC_LABELS = {
   car_license_front: "Car license front",
   car_license_back: "Car license back",
   invoice: "Buying invoice",
+};
+
+const PERMISSION_LABELS = {
+  "admin.overview": "Admin overview",
+  "catalog.view": "View catalog",
+  "catalog.edit": "Edit catalog",
+  "qr.view": "View QR workspace",
+  "qr.manage": "Manage QR tokens",
+  "activations.view": "View activations",
+  "activations.review": "Review activations",
+  "reports.view": "View reports",
+  "reports.export": "Export reports",
+  "security.manage": "Manage security",
+  "pdi.link": "Link QR to VIN",
 };
 
 async function api(path, options = {}) {
@@ -59,7 +77,9 @@ function getStaffAuth() {
   const role = sessionStorage.getItem("wamRole");
   const username = sessionStorage.getItem("wamUsername");
   const displayName = sessionStorage.getItem("wamDisplayName");
-  return role ? { role, username, displayName } : null;
+  const roleLabel = sessionStorage.getItem("wamRoleLabel");
+  const permissions = JSON.parse(sessionStorage.getItem("wamPermissions") || "null");
+  return role ? { role, username, displayName, roleLabel, permissions: Array.isArray(permissions) ? permissions : [] } : null;
 }
 
 function setSessionUser(user) {
@@ -68,10 +88,14 @@ function setSessionUser(user) {
     sessionStorage.removeItem("wamRole");
     sessionStorage.removeItem("wamUsername");
     sessionStorage.removeItem("wamDisplayName");
+    sessionStorage.removeItem("wamRoleLabel");
+    sessionStorage.removeItem("wamPermissions");
   } else {
     sessionStorage.setItem("wamRole", user.role);
     sessionStorage.setItem("wamUsername", user.username);
     sessionStorage.setItem("wamDisplayName", user.displayName || "");
+    sessionStorage.setItem("wamRoleLabel", user.roleLabel || ROLE_LABELS[user.role] || user.role);
+    sessionStorage.setItem("wamPermissions", JSON.stringify(user.permissions || []));
   }
   renderAuthSlot();
   renderPrimaryNav();
@@ -127,8 +151,8 @@ function renderAuthSlot() {
     return;
   }
   slot.innerHTML = `
-    <a class="button" href="${ROLE_DESTINATIONS[state.session.role]}">${ROLE_LABELS[state.session.role]}</a>
-    <span class="hint">${state.session.displayName || state.session.username} (${state.session.role})</span>
+    <a class="button" href="${ROLE_DESTINATIONS[state.session.role]}">${state.session.roleLabel || ROLE_LABELS[state.session.role]}</a>
+    <span class="hint">${state.session.displayName || state.session.username} (${state.session.roleLabel || state.session.role})</span>
     <button class="button" id="logout-button" type="button">Sign out</button>
   `;
   slot.querySelector("a").addEventListener("click", (event) => {
@@ -150,6 +174,22 @@ async function logoutStaff() {
 
 function rolePath(role) {
   return ROLE_DESTINATIONS[role] || "/login";
+}
+
+function roleHomePath(role) {
+  return ROLE_DESTINATIONS[role] || "/login";
+}
+
+function hasPermission(permission) {
+  if (!permission) return true;
+  if (!state.session) return false;
+  if (state.session.role === "admin") return true;
+  return Array.isArray(state.session.permissions) && state.session.permissions.includes(permission);
+}
+
+function canAccessAdminSection(sectionKey) {
+  const permission = ADMIN_SECTIONS[sectionKey]?.permission;
+  return hasPermission(permission);
 }
 
 async function ensureStaff(role) {
@@ -351,7 +391,9 @@ async function adminView() {
 }
 
 async function renderAdminSection(sectionKey) {
-  if (!(await ensureStaff("admin"))) return;
+  const current = state.session || await fetchSessionUser();
+  if (!current) return navigate("/login");
+  if (!canAccessAdminSection(sectionKey)) return navigate(roleHomePath(current.role));
   renderTemplate("admin-view");
   bindAdminSidebar(sectionKey);
   if (sectionKey === "overview") {
@@ -483,18 +525,19 @@ async function renderAdminSection(sectionKey) {
     return;
   }
   if (sectionKey === "security") {
-    renderAdminHead("Security and access", "Security users", "Rotate role credentials and manage the staff accounts that can enter each protected workspace.");
+    renderAdminHead("Security and access", "Security roles", "Control which workspaces each staff role can use, then manage the accounts assigned to those roles.");
     document.querySelector("#admin-page-content").innerHTML = `
       <section class="grid two">
         <div class="panel">
           <div class="section-title">
             <div>
               <h2>Security Roles</h2>
-              <p class="hint">Rotate role credentials and review the current access map.</p>
+              <p class="hint">Edit the permission set for each role and rotate the fallback key if needed.</p>
             </div>
             <button class="button" id="refresh-staff-roles">Refresh</button>
           </div>
           <div id="staff-roles-table" class="table"></div>
+          <div id="role-permission-editor" class="permission-editor"></div>
           <div id="staff-role-result"></div>
         </div>
         <div class="panel">
@@ -513,6 +556,7 @@ async function renderAdminSection(sectionKey) {
                 <option value="admin">Admin</option>
                 <option value="auditor">Auditor</option>
                 <option value="pdi">PDI</option>
+                <option value="sales">Logistics/Sales</option>
               </select>
               <input id="new-staff-password" placeholder="password optional" />
               <button class="button primary" id="create-staff-user">Create staff user</button>
@@ -574,7 +618,11 @@ async function renderAdminSection(sectionKey) {
 function bindAdminSidebar(sectionKey) {
   document.querySelectorAll(".admin-sidebar-nav a").forEach((link) => {
     const href = link.getAttribute("href");
+    const matchedSection = Object.entries(ADMIN_SECTIONS).find(([, value]) => value.path === href)?.[0];
+    const visible = !matchedSection || canAccessAdminSection(matchedSection);
+    link.style.display = visible ? "" : "none";
     link.classList.toggle("active", href === ADMIN_SECTIONS[sectionKey]?.path);
+    if (!visible) return;
     if (href.startsWith("/admin")) {
       link.addEventListener("click", (event) => {
         event.preventDefault();
@@ -916,16 +964,84 @@ async function refreshAdminReports() {
 
 async function refreshStaffRoles() {
   const data = await api("/api/admin/settings/staff-roles");
+  state.staffRoleData = data;
   document.querySelector("#staff-roles-table").innerHTML = table(data.roles, [
     { label: "Role", render: (r) => `${r.label}<br><small>${r.role}</small>` },
+    {
+      label: "Permissions",
+      render: (r) => `<div class="chip-list">${r.permissions.map((permission) => `<span class="chip">${PERMISSION_LABELS[permission] || permission}</span>`).join("")}</div>`,
+    },
     { label: "Key", render: (r) => r.hasKey ? "<span class='ok'>set</span>" : "<span class='error'>missing</span>" },
     { label: "Updated", key: "updatedAt" },
     {
       label: "Action",
-      render: (r) => `<button class="button danger" onclick="rotateStaffRole('${r.role}')">Rotate key</button>`,
+      render: (r) => `
+        <button class="button" onclick="openRolePermissions('${r.role}')">Edit permissions</button>
+        <button class="button danger" onclick="rotateStaffRole('${r.role}')">Rotate key</button>
+      `,
     },
   ]);
+  renderRolePermissionEditor();
 }
+
+function renderRolePermissionEditor() {
+  const slot = document.querySelector("#role-permission-editor");
+  if (!slot) return;
+  const data = state.staffRoleData;
+  const role = state.rolePermissionEditor;
+  const current = data?.roles?.find((item) => item.role === role);
+  if (!current) {
+    slot.innerHTML = `<p class="hint">Select a role to edit its permissions.</p>`;
+    return;
+  }
+  const permissions = data.permissions || [];
+  slot.innerHTML = `
+    <div class="section-title">
+      <div>
+        <h3>${current.label}</h3>
+        <p class="hint">${current.role}</p>
+      </div>
+      <button class="button" id="close-role-permissions">Close</button>
+    </div>
+    <div class="permission-grid">
+      ${permissions.map((permission) => `
+        <label class="permission-item">
+          <input type="checkbox" data-permission="${permission.permission}" ${current.permissions.includes(permission.permission) ? "checked" : ""} />
+          <span>${permission.label}</span>
+        </label>
+      `).join("")}
+    </div>
+    <div class="actions wrap">
+      <button class="button primary" id="save-role-permissions">Save permissions</button>
+    </div>
+  `;
+  slot.querySelector("#close-role-permissions").addEventListener("click", () => {
+    state.rolePermissionEditor = null;
+    renderRolePermissionEditor();
+  });
+  slot.querySelector("#save-role-permissions").addEventListener("click", async () => {
+    const selected = [...slot.querySelectorAll("[data-permission]:checked")].map((input) => input.dataset.permission);
+    try {
+      await api("/api/admin/settings/staff-roles/permissions", {
+        method: "POST",
+        body: JSON.stringify({
+          role,
+          permissions: selected,
+        }),
+      });
+      state.rolePermissionEditor = role;
+      await refreshStaffRoles();
+      document.querySelector("#staff-role-result").innerHTML = card("Permissions saved", `<p>${current.label} can now use the selected workspaces.</p>`);
+    } catch (error) {
+      document.querySelector("#staff-role-result").innerHTML = `<p class="error">${error.message}</p>`;
+    }
+  });
+}
+
+window.openRolePermissions = async function openRolePermissions(role) {
+  state.rolePermissionEditor = role;
+  renderRolePermissionEditor();
+};
 
 window.rotateStaffRole = async function rotateStaffRole(role) {
   if (!confirm(`Rotate ${role} access key? Existing saved keys for this role will stop working for new logins.`)) return;
@@ -947,9 +1063,13 @@ window.rotateStaffRole = async function rotateStaffRole(role) {
 
 async function refreshStaffUsers() {
   const data = await api("/api/admin/settings/staff-users");
+  const roleSelect = document.querySelector("#new-staff-role");
+  if (roleSelect) {
+    roleSelect.innerHTML = data.roles.map((role) => `<option value="${role}">${ROLE_LABELS[role] || role}</option>`).join("");
+  }
   document.querySelector("#staff-users-table").innerHTML = table(data.users, [
     { label: "User", render: (u) => `${u.displayName || ""}<br><small>${u.username}</small>` },
-    { label: "Role", key: "role" },
+    { label: "Role", render: (u) => `${u.roleLabel || u.role}<br><small>${u.role}</small>` },
     { label: "Status", render: (u) => u.active ? "<span class='ok'>active</span>" : "<span class='error'>disabled</span>" },
     { label: "Updated", key: "updatedAt" },
     {
@@ -1290,17 +1410,24 @@ async function route() {
   await loadConfig();
   const path = location.pathname;
   const current = state.session;
+  const adminSectionForPath = {
+    "/admin": "overview",
+    "/admin/import": "import",
+    "/admin/brands": "brands",
+    "/admin/models": "models",
+    "/admin/security": "security",
+    "/admin/reports": "reports",
+  }[path];
   if (path === "/login") {
     if (current?.role) return navigate(rolePath(current.role));
     const params = new URLSearchParams(location.search);
     return renderLogin(params.get("role"));
   }
-  if (path === "/admin") return renderAdminSection("overview");
-  if (path === "/admin/import") return renderAdminSection("import");
-  if (path === "/admin/brands") return renderAdminSection("brands");
-  if (path === "/admin/models") return renderAdminSection("models");
-  if (path === "/admin/security") return renderAdminSection("security");
-  if (path === "/admin/reports") return renderAdminSection("reports");
+  if (adminSectionForPath) {
+    if (!current?.role) return navigate("/login");
+    if (!canAccessAdminSection(adminSectionForPath)) return navigate(roleHomePath(current.role));
+    return renderAdminSection(adminSectionForPath);
+  }
   if (path === "/qr") return qrView();
   if (path === "/pdi") return pdiView();
   if (path === "/activate") return activateView();

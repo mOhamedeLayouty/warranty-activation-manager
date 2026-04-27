@@ -692,6 +692,12 @@ video {
   margin-top: 12px;
 }
 
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .upload-fallback {
   margin-top: 18px;
   padding-top: 16px;
@@ -705,6 +711,34 @@ video {
   background: #dff5ef;
   font-size: 13px;
   font-weight: 700;
+}
+
+.permission-editor {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fbff;
+}
+
+.permission-grid {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.permission-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.permission-item input {
+  margin-top: 3px;
 }
 
 .card {

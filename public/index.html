@@ -40,23 +40,23 @@
       <section class="admin-shell">
         <aside class="admin-sidebar">
           <div class="admin-sidebar-head">
-            <p class="eyebrow">Admin role</p>
-            <h1>System Control</h1>
-            <p>Manage master data, staff security, reports, and role workspaces.</p>
+            <p class="eyebrow">Signed-in role</p>
+            <h1>Workspaces</h1>
+            <p>Manage the workspaces exposed by the signed-in role.</p>
           </div>
           <nav class="admin-sidebar-nav">
             <a href="/admin">Overview</a>
             <a href="/admin/import">Import Cars Data</a>
             <a href="/admin/brands">Brands</a>
             <a href="/admin/models">Models</a>
-            <a href="/admin/security">Security Users</a>
+            <a href="/admin/security">Security</a>
             <a href="/admin/reports">Reports</a>
             <a href="/qr">QR Generator</a>
             <a href="/auditor">Auditor</a>
             <a href="/pdi">PDI</a>
           </nav>
           <div class="admin-sidebar-note">
-            <p class="hint">Admin has full visibility across cars, activations, QR linking, and staff access.</p>
+            <p class="hint">Only the links allowed by the current role are shown here.</p>
           </div>
         </aside>
         <div class="admin-content">
@@ -111,6 +111,10 @@
           <button class="role-option" type="button" data-role="pdi">
             <strong>PDI</strong>
             <span>Link QR codes to VINs</span>
+          </button>
+          <button class="role-option" type="button" data-role="sales">
+            <strong>Logistics/Sales</strong>
+            <span>Catalog import and editing</span>
           </button>
         </div>
         <input id="login-username" placeholder="username" autocomplete="username" />
