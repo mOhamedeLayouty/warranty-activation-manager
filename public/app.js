@@ -1689,7 +1689,29 @@ async function qrManageView() {
 
 async function pdiView() {
   if (!(await ensureStaff("pdi"))) return;
-  renderTemplate("pdi-view");
+  renderTemplate("admin-view");
+  bindAdminSidebar("/pdi");
+  renderAdminHead("PDI workspace", "PDI QR Linking", "Link printed QR tokens to VINs and keep the workflow inside the same shell as the admin pages.", `
+    <div class="actions wrap">
+      <a class="button" href="/qr/new">QR Generator</a>
+      <a class="button" href="/qr/manage">QR Status</a>
+    </div>
+  `);
+  document.querySelector("#admin-page-content").innerHTML = `
+    <section class="panel narrow">
+      <label>PDI user</label>
+      <input id="pdi-user" value="pdi_user" />
+      <label>QR token</label>
+      <input id="pdi-token" placeholder="Paste token from QR URL" />
+      <button class="button" id="scan-pdi-qr">Scan QR with camera</button>
+      <label>Or upload QR image</label>
+      <input id="upload-pdi-qr" type="file" accept="image/png,image/jpeg" />
+      <label>VIN / chassis</label>
+      <input id="pdi-vin" placeholder="VIN/chassis already uploaded by admin" />
+      <button class="button primary" id="link-pdi">Link QR to VIN</button>
+      <pre id="pdi-result"></pre>
+    </section>
+  `;
   const params = new URLSearchParams(location.search);
   if (params.get("t")) document.querySelector("#pdi-token").value = params.get("t");
   document.querySelector("#scan-pdi-qr").addEventListener("click", () => scanQrToInput("#pdi-token"));
