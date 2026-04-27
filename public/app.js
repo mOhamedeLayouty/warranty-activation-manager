@@ -1595,7 +1595,8 @@ async function refreshQrGenerate() {
   bindQrCardActions(grid);
 }
 
-async function commitQrDrafts(tokens) {
+async function commitQrDrafts(tokens, options = {}) {
+  const printAfter = Boolean(options.printAfter);
   const batch = Array.isArray(tokens) && tokens.length ? tokens : (state.qrDraftTokens || []).map((item) => item.token);
   if (!batch.length) {
     alert("Generate a QR batch first.");
@@ -1606,9 +1607,20 @@ async function commitQrDrafts(tokens) {
       method: "POST",
       body: JSON.stringify({ tokens: batch }),
     });
+    await refreshQrManage();
+    if (printAfter) {
+      const finish = async () => {
+        window.removeEventListener("afterprint", finish);
+        state.qrDraftTokens = [];
+        await refreshQrGenerate();
+        navigate("/qr/manage");
+      };
+      window.addEventListener("afterprint", finish);
+      window.print();
+      return result;
+    }
     state.qrDraftTokens = [];
     await refreshQrGenerate();
-    await refreshQrManage();
     if (result.inserted) navigate("/qr/manage");
   } catch (error) {
     alert(error.message);
@@ -1634,7 +1646,6 @@ async function qrGenerateView() {
           <p class="hint">Create new tokens, print a sheet, or rebase URLs after the public hostname changes.</p>
         </div>
         <div class="actions wrap">
-          <button class="button" id="print-qr-sheet">Print sheet</button>
           <button class="button" id="rebase-qr">Rebase URLs</button>
         </div>
       </div>
@@ -1642,7 +1653,7 @@ async function qrGenerateView() {
       <input id="qr-count" type="number" min="1" max="100" value="6" />
       <div class="actions wrap">
         <button class="button primary" id="generate-qr">Generate tokens</button>
-        <button class="button" id="commit-qr-batch">Save printed batch</button>
+        <button class="button primary" id="commit-qr-batch">Print & save</button>
       </div>
     </section>
     <section class="qr-grid" id="qr-list"></section>
@@ -1656,8 +1667,7 @@ async function qrGenerateView() {
     state.qrDraftTokens = drafts;
     await refreshQrGenerate();
   });
-  document.querySelector("#commit-qr-batch").addEventListener("click", () => commitQrDrafts());
-  document.querySelector("#print-qr-sheet").addEventListener("click", () => window.print());
+  document.querySelector("#commit-qr-batch").addEventListener("click", () => commitQrDrafts(null, { printAfter: true }));
   document.querySelector("#rebase-qr").addEventListener("click", async () => {
     const publicBaseUrl = state.config?.publicBaseUrl || "";
     await api("/api/admin/qr/rebase", {
