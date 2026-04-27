@@ -1557,6 +1557,11 @@ async function handleApi(req, res, url) {
       user.active = Boolean(payload.active);
       user.sessionVersion = Number(user.sessionVersion || 1) + 1;
     }
+    const password = String(payload.password || "").trim();
+    if (password) {
+      user.passwordHash = hashPassword(password);
+      user.sessionVersion = Number(user.sessionVersion || 1) + 1;
+    }
     user.updatedAt = nowIso();
     log(db, "admin", "staff_user_updated", { username: user.username, role: user.role, active: user.active });
     await writeDb(db);
