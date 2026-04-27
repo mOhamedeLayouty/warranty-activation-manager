@@ -4,10 +4,6 @@ const state = {
   car: null,
   token: "",
   documents: {},
-  ocrTest: {
-    documents: {},
-    result: null,
-  },
   cameraStream: null,
   session: null,
 };
@@ -29,7 +25,6 @@ const ADMIN_SECTIONS = {
   import: { path: "/admin/import", label: "Import Cars Data" },
   brands: { path: "/admin/brands", label: "Brands" },
   models: { path: "/admin/models", label: "Models" },
-  ocrTest: { path: "/admin/ocr-test", label: "OCR Test" },
   security: { path: "/admin/security", label: "Security Users" },
   reports: { path: "/admin/reports", label: "Reports" },
 };
@@ -375,7 +370,6 @@ async function renderAdminSection(sectionKey) {
           <p class="hint">Use the sidebar to move through separated admin pages. Admin can still access QR, Auditor, and PDI workspaces directly.</p>
           <div class="actions wrap">
             <a class="button primary" href="/admin/import">Import cars data</a>
-            <a class="button" href="/admin/ocr-test">Run OCR test</a>
             <a class="button" href="/admin/security">Manage security users</a>
             <a class="button" href="/admin/reports">Open reports</a>
           </div>
@@ -486,50 +480,6 @@ async function renderAdminSection(sectionKey) {
     document.querySelector("#save-model").addEventListener("click", saveModel);
     document.querySelector("#refresh-models").addEventListener("click", refreshModelsPage);
     await refreshModelsPage();
-    return;
-  }
-  if (sectionKey === "ocrTest") {
-    state.ocrTest = {
-      documents: {},
-      result: null,
-    };
-    renderAdminHead(
-      "OCR validation",
-      "OCR Test",
-      "Upload ID, license, or invoice images, run the live Tesseract pass, and inspect the extracted fields before those files ever enter a real activation.",
-      `
-        <div class="actions wrap">
-          <button class="button primary" id="run-ocr-test" type="button">Run OCR test</button>
-          <button class="button" id="clear-ocr-test" type="button">Clear all</button>
-          <button class="button" id="download-ocr-test" type="button" disabled>Download JSON</button>
-        </div>
-      `,
-    );
-    document.querySelector("#admin-page-content").innerHTML = `
-      <section class="panel">
-        <div class="section-title">
-          <div>
-            <h2>Scan Set</h2>
-            <p class="hint">Use the device camera or upload a JPG/PNG. Nothing on this page creates a customer activation or saves OCR output into the database.</p>
-          </div>
-        </div>
-        <div class="ocr-doc-grid" id="ocr-test-doc-grid"></div>
-      </section>
-      <section class="panel">
-        <div class="section-title">
-          <div>
-            <h2>OCR Output</h2>
-            <p class="hint">Review extracted values, validation checks, and raw text per document.</p>
-          </div>
-        </div>
-        <div id="ocr-test-result"></div>
-      </section>
-    `;
-    document.querySelector("#run-ocr-test").addEventListener("click", runOcrTest);
-    document.querySelector("#clear-ocr-test").addEventListener("click", clearOcrTestDocuments);
-    document.querySelector("#download-ocr-test").addEventListener("click", downloadOcrTestResult);
-    renderOcrTestDocGrid();
-    renderOcrTestResult();
     return;
   }
   if (sectionKey === "security") {
@@ -899,214 +849,6 @@ function readFileAsDataUrl(file) {
 
 function renderErrorBlock(message) {
   return `<div class="error-block">${String(message || "").split("\n").map((line) => `<div>${line}</div>`).join("")}</div>`;
-}
-
-function ocrDocTypes() {
-  return ["national_id_front", "national_id_back", "car_license_front", "car_license_back", "invoice"];
-}
-
-function bindOcrTestDocEvents() {
-  document.querySelectorAll("[data-ocr-doc-input]").forEach((input) => {
-    input.addEventListener("change", handleOcrTestUpload);
-  });
-  document.querySelectorAll("[data-ocr-doc-clear]").forEach((button) => {
-    button.addEventListener("click", () => clearOcrTestDocument(button.dataset.ocrDocClear));
-  });
-}
-
-function renderOcrTestDocGrid() {
-  const target = document.querySelector("#ocr-test-doc-grid");
-  if (!target) return;
-  target.innerHTML = ocrDocTypes().map((docType) => {
-    const preview = state.ocrTest.documents[docType];
-    return `
-      <article class="ocr-doc-card">
-        <div class="section-title">
-          <h3>${DOC_LABELS[docType] || docType}</h3>
-          <button class="button" type="button" data-ocr-doc-clear="${docType}">Clear</button>
-        </div>
-        ${preview
-          ? `<img class="ocr-preview" src="${preview}" alt="${DOC_LABELS[docType] || docType} preview">`
-          : `<div class="ocr-preview empty">No image selected</div>`}
-        <input data-ocr-doc-input="${docType}" type="file" accept="image/png,image/jpeg" capture="environment" />
-      </article>
-    `;
-  }).join("");
-  bindOcrTestDocEvents();
-}
-
-async function handleOcrTestUpload(event) {
-  const file = event.target.files?.[0];
-  const docType = event.target.dataset.ocrDocInput;
-  if (!file || !docType) return;
-  if (!file.type.startsWith("image/")) {
-    document.querySelector("#ocr-test-result").innerHTML = renderErrorBlock("Please choose a JPG or PNG image.");
-    event.target.value = "";
-    return;
-  }
-  try {
-    state.ocrTest.documents[docType] = await readFileAsDataUrl(file);
-    state.ocrTest.result = null;
-    renderOcrTestDocGrid();
-    renderOcrTestResult();
-  } catch (error) {
-    document.querySelector("#ocr-test-result").innerHTML = renderErrorBlock(error.message);
-  }
-}
-
-function clearOcrTestDocument(docType) {
-  delete state.ocrTest.documents[docType];
-  state.ocrTest.result = null;
-  renderOcrTestDocGrid();
-  renderOcrTestResult();
-}
-
-function clearOcrTestDocuments() {
-  state.ocrTest = {
-    documents: {},
-    result: null,
-  };
-  renderOcrTestDocGrid();
-  renderOcrTestResult();
-}
-
-async function runOcrTest() {
-  const documents = state.ocrTest.documents || {};
-  if (!Object.keys(documents).length) {
-    document.querySelector("#ocr-test-result").innerHTML = renderErrorBlock("Upload at least one document image first.");
-    return;
-  }
-  const runButton = document.querySelector("#run-ocr-test");
-  const downloadButton = document.querySelector("#download-ocr-test");
-  runButton.disabled = true;
-  runButton.textContent = "Running...";
-  if (downloadButton) downloadButton.disabled = true;
-  try {
-    const result = await api("/api/admin/ocr/test", {
-      method: "POST",
-      body: JSON.stringify({ documents }),
-    });
-    state.ocrTest.result = result;
-    renderOcrTestResult();
-  } catch (error) {
-    document.querySelector("#ocr-test-result").innerHTML = renderErrorBlock(error.message);
-  } finally {
-    runButton.disabled = false;
-    runButton.textContent = "Run OCR test";
-    if (downloadButton) downloadButton.disabled = !state.ocrTest.result;
-  }
-}
-
-function renderOcrCheck(label, check) {
-  const tone = !check?.present ? "fail" : check.valid ? "pass" : "review";
-  const status = !check?.present ? "Not found" : check.valid ? "Pass" : "Review";
-  const value = check?.value || "<span class='hint'>none</span>";
-  return `
-    <article class="ocr-check-item">
-      <header>
-        <strong>${label}</strong>
-        <span class="ocr-flag ${tone}">${status}</span>
-      </header>
-      <div class="ocr-check-value">${value}</div>
-    </article>
-  `;
-}
-
-function renderOcrTestResult() {
-  const target = document.querySelector("#ocr-test-result");
-  const downloadButton = document.querySelector("#download-ocr-test");
-  if (!target) return;
-  if (!state.ocrTest.result) {
-    target.innerHTML = "<p class='hint'>Upload one or more images, then run the OCR test.</p>";
-    if (downloadButton) downloadButton.disabled = true;
-    return;
-  }
-  const result = state.ocrTest.result;
-  const validation = result.validation || {};
-  const checks = validation.checks || {};
-  const warnings = validation.warnings || [];
-  const documentStates = Object.entries(validation.documents || {});
-  target.innerHTML = `
-    <div class="ocr-summary-grid">
-      <article class="ocr-stat">
-        <span>Submitted</span>
-        <strong>${validation.submittedDocuments || 0}</strong>
-      </article>
-      <article class="ocr-stat">
-        <span>Readable</span>
-        <strong>${validation.readableDocuments || 0}</strong>
-      </article>
-      <article class="ocr-stat">
-        <span>Errors</span>
-        <strong>${validation.documentsWithErrors || 0}</strong>
-      </article>
-    </div>
-    <div class="ocr-output-grid">
-      <section class="ocr-output-block">
-        <h3>Validation</h3>
-        <div class="ocr-check-list">
-          ${renderOcrCheck(checks.customerName?.label || "Customer name", checks.customerName)}
-          ${renderOcrCheck(checks.customerAddress?.label || "Customer address", checks.customerAddress)}
-          ${renderOcrCheck(checks.nationalId?.label || "National ID", checks.nationalId)}
-          ${renderOcrCheck(checks.vin?.label || "VIN / chassis", checks.vin)}
-          ${renderOcrCheck(checks.engineNumber?.label || "Engine number", checks.engineNumber)}
-          ${renderOcrCheck(checks.plateNumber?.label || "Plate number", checks.plateNumber)}
-        </div>
-        ${warnings.length ? `<div class="error-block">${warnings.map((item) => `<div>${item}</div>`).join("")}</div>` : "<p class='hint'>No validation warnings for the detected patterns.</p>"}
-      </section>
-      <section class="ocr-output-block">
-        <h3>Document OCR status</h3>
-        <div class="ocr-doc-status-list">
-          ${documentStates.map(([docType, info]) => `
-            <article class="ocr-doc-status-item">
-              <header>
-                <strong>${DOC_LABELS[docType] || docType}</strong>
-                <span class="ocr-flag ${info.error ? "fail" : info.hasText ? "pass" : "review"}">${info.error ? "Error" : info.hasText ? "Text found" : "No text"}</span>
-              </header>
-              <div class="hint">${info.characters || 0} characters read${info.error ? `, ${info.error}` : ""}</div>
-            </article>
-          `).join("")}
-        </div>
-      </section>
-      <section class="ocr-output-block">
-        <h3>Extracted fields</h3>
-        <pre id="ocr-test-extracted"></pre>
-      </section>
-      <section class="ocr-output-block">
-        <h3>Raw OCR text</h3>
-        <pre id="ocr-test-raw-text"></pre>
-      </section>
-      <section class="ocr-output-block">
-        <h3>Regional OCR</h3>
-        <pre id="ocr-test-raw-regions"></pre>
-      </section>
-      <section class="ocr-output-block">
-        <h3>Field candidates</h3>
-        <pre id="ocr-test-field-candidates"></pre>
-      </section>
-      <section class="ocr-output-block full-span">
-        <h3>Full JSON</h3>
-        <pre id="ocr-test-json"></pre>
-      </section>
-    </div>
-  `;
-  document.querySelector("#ocr-test-extracted").textContent = JSON.stringify(result.extracted || {}, null, 2);
-  document.querySelector("#ocr-test-raw-text").textContent = JSON.stringify(result.rawText || {}, null, 2);
-  document.querySelector("#ocr-test-raw-regions").textContent = JSON.stringify(result.rawRegions || {}, null, 2);
-  document.querySelector("#ocr-test-field-candidates").textContent = JSON.stringify(result.fieldCandidates || {}, null, 2);
-  document.querySelector("#ocr-test-json").textContent = JSON.stringify(result, null, 2);
-  if (downloadButton) downloadButton.disabled = false;
-}
-
-function downloadOcrTestResult() {
-  if (!state.ocrTest.result) return;
-  const blob = new Blob([JSON.stringify(state.ocrTest.result, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `ocr-test-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 async function downloadWithStaff(path, filename) {
@@ -1557,7 +1299,6 @@ async function route() {
   if (path === "/admin/import") return renderAdminSection("import");
   if (path === "/admin/brands") return renderAdminSection("brands");
   if (path === "/admin/models") return renderAdminSection("models");
-  if (path === "/admin/ocr-test") return renderAdminSection("ocrTest");
   if (path === "/admin/security") return renderAdminSection("security");
   if (path === "/admin/reports") return renderAdminSection("reports");
   if (path === "/qr") return qrView();

@@ -1485,43 +1485,6 @@ async function handleApi(req, res, url) {
     return json(res, 200, { ok: true, userId: user.id });
   }
 
-  if (route === "/api/admin/ocr/test" && method === "POST") {
-    if (!requireStaff(req, res, db, ["admin"])) return;
-    const payload = await readJson(req);
-    const batchId = uid("ocrt_");
-    const savedDocs = {};
-    const invalidDocs = [];
-    try {
-      for (const [docType, dataUrl] of Object.entries(payload.documents || {})) {
-        if (!dataUrl) continue;
-        const savedUrl = saveDataUrl(dataUrl, batchId, docType);
-        if (!savedUrl) invalidDocs.push(docType);
-        else savedDocs[docType] = savedUrl;
-      }
-      if (invalidDocs.length) {
-        return json(res, 400, {
-          error: "One or more uploaded files are not valid JPG or PNG images",
-          details: invalidDocs,
-        });
-      }
-      const submittedDocTypes = Object.keys(savedDocs);
-      if (!submittedDocTypes.length) return json(res, 400, { error: "Upload at least one JPG or PNG image" });
-      const ocr = await localOcrFirstPass(savedDocs);
-      return json(res, 200, {
-        provider: ocr.provider,
-        engine: ocr.engine,
-        confidence: ocr.confidence,
-        extracted: ocr.extracted,
-        rawText: ocr.rawText,
-        errors: ocr.errors,
-        notes: ocr.notes,
-        validation: validateOcrResult(ocr, submittedDocTypes),
-      });
-    } finally {
-      Object.values(savedDocs).forEach(deleteUploadUrl);
-    }
-  }
-
   if (route === "/api/admin/settings/brands" && method === "GET") {
     if (!requireStaff(req, res, db, ["admin"])) return;
     return json(res, 200, { brands: publicBrands(db) });
@@ -1955,7 +1918,7 @@ async function handleApi(req, res, url) {
 
 function serveStatic(req, res, url) {
   let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
-  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/ocr-test", "/admin/security", "/admin/reports", "/auditor", "/qr", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
+  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/reports", "/auditor", "/qr", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
   if (filePath.startsWith("/uploads/")) {
     const uploadPath = path.normalize(path.join(ROOT, filePath));
     if (!uploadPath.startsWith(UPLOAD_DIR)) return text(res, 403, "Forbidden");
