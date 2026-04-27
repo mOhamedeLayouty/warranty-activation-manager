@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Warranty Activation Manager backup nightly
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+Persistent=true
+Unit=wam-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -2,23 +2,44 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
 const QRCode = require("qrcode");
+const { Pool } = require("pg");
+const PDFDocument = require("pdfkit");
+const XLSX = require("xlsx");
+const ExcelJS = require("exceljs");
+const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
 const WHATSAPP_NUMBER = process.env.WHATSAPP_NUMBER || "201000000000";
+const WHATSAPP_VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || "";
+const WHATSAPP_APP_SECRET = process.env.WHATSAPP_APP_SECRET || "";
+const DATABASE_URL = process.env.DATABASE_URL || "";
+const STAFF_SESSION_SECRET = process.env.STAFF_SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+const STAFF_SESSION_SECONDS = Number(process.env.STAFF_SESSION_SECONDS || 12 * 60 * 60);
 const STAFF_KEYS = {
   admin: process.env.ADMIN_KEY || "admin123",
   auditor: process.env.AUDITOR_KEY || "auditor123",
   pdi: process.env.PDI_KEY || "pdi123",
+};
+const STAFF_ROLE_LABELS = {
+  admin: "Admin",
+  auditor: "Auditor",
+  pdi: "PDI",
 };
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
 const DATA_DIR = path.join(ROOT, "data");
 const UPLOAD_DIR = path.join(ROOT, "uploads");
+const OCR_REGION_SCRIPT = path.join(ROOT, "scripts", "ocr_regions.py");
 const DB_FILE = path.join(DATA_DIR, "db.json");
+const STORE_ID = "main";
+const pgPool = DATABASE_URL ? new Pool({ connectionString: DATABASE_URL }) : null;
+const rateBuckets = new Map();
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -29,46 +50,141 @@ const MIME = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".svg": "image/svg+xml; charset=utf-8",
+  ".pdf": "application/pdf",
 };
 
-function ensureStore() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-  if (!fs.existsSync(DB_FILE)) {
-    writeDb({
-      cars: [],
-      qrTokens: [],
-      activations: [],
-      auditLog: [],
-      manuals: [
-        {
-          modelKey: "default",
-          label: "Default owner manual",
-          url: "/manuals/default-owner-manual.pdf",
-        },
-      ],
-      settings: {
-        whatsappNumber: WHATSAPP_NUMBER,
-        publicBaseUrl: PUBLIC_BASE_URL,
+function defaultStore() {
+  const createdAt = nowIso();
+  return {
+    cars: [],
+    qrTokens: [],
+    activations: [],
+    auditLog: [],
+    manuals: [
+      {
+        modelKey: "default",
+        label: "Default owner manual",
+        url: "/manuals/default-owner-manual.pdf",
       },
-    });
-  }
+    ],
+    settings: {
+      whatsappNumber: WHATSAPP_NUMBER,
+      publicBaseUrl: PUBLIC_BASE_URL,
+      authVersion: 1,
+      brands: [],
+      models: [],
+      staffRoles: Object.fromEntries(Object.entries(STAFF_KEYS).map(([role, key]) => [role, {
+        label: STAFF_ROLE_LABELS[role],
+        key,
+        updatedAt: createdAt,
+      }])),
+      staffUsers: [
+        makeStaffUserRecord({
+          username: "admin",
+          displayName: "Administrator",
+          role: "admin",
+          password: STAFF_KEYS.admin,
+          createdAt,
+        }),
+        makeStaffUserRecord({
+          username: "auditor",
+          displayName: "Auditor",
+          role: "auditor",
+          password: STAFF_KEYS.auditor,
+          createdAt,
+        }),
+        makeStaffUserRecord({
+          username: "pdi",
+          displayName: "PDI User",
+          role: "pdi",
+          password: STAFF_KEYS.pdi,
+          createdAt,
+        }),
+      ],
+    },
+  };
 }
 
-function readDb() {
-  ensureStore();
+function readJsonStoreFromDisk() {
+  if (!fs.existsSync(DB_FILE)) return null;
   return JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
 }
 
-function writeDb(db) {
-  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+function ensureJsonStore() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  if (!fs.existsSync(DB_FILE)) {
+    fs.writeFileSync(DB_FILE, JSON.stringify(defaultStore(), null, 2));
+  }
 }
 
-function json(res, status, payload) {
+async function ensureStore() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  if (!pgPool) {
+    ensureJsonStore();
+    return;
+  }
+  await pgPool.query(`
+    CREATE TABLE IF NOT EXISTS wam_state (
+      id text PRIMARY KEY,
+      data jsonb NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  const existing = await pgPool.query("SELECT 1 FROM wam_state WHERE id = $1", [STORE_ID]);
+  if (existing.rowCount === 0) {
+    const seed = readJsonStoreFromDisk() || defaultStore();
+    await pgPool.query(
+      "INSERT INTO wam_state (id, data) VALUES ($1, $2::jsonb)",
+      [STORE_ID, JSON.stringify(seed)],
+    );
+  }
+}
+
+async function readDb() {
+  await ensureStore();
+  if (!pgPool) {
+    const raw = readJsonStoreFromDisk();
+    const normalized = normalizeDb(JSON.parse(JSON.stringify(raw || defaultStore())));
+    if (JSON.stringify(raw) !== JSON.stringify(normalized)) {
+      fs.writeFileSync(DB_FILE, JSON.stringify(normalized, null, 2));
+    }
+    return normalized;
+  }
+  const result = await pgPool.query("SELECT data FROM wam_state WHERE id = $1", [STORE_ID]);
+  const raw = result.rows[0]?.data || defaultStore();
+  const normalized = normalizeDb(JSON.parse(JSON.stringify(raw)));
+  if (JSON.stringify(raw) !== JSON.stringify(normalized)) {
+    await writeDb(normalized);
+  }
+  return normalized;
+}
+
+async function writeDb(db) {
+  if (!pgPool) {
+    ensureJsonStore();
+    fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2));
+    return;
+  }
+  await pgPool.query(
+    `
+      INSERT INTO wam_state (id, data, updated_at)
+      VALUES ($1, $2::jsonb, now())
+      ON CONFLICT (id)
+      DO UPDATE SET data = EXCLUDED.data, updated_at = now()
+    `,
+    [STORE_ID, JSON.stringify(db)],
+  );
+}
+
+function json(res, status, payload, headers = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
+    ...headers,
   });
   res.end(body);
 }
@@ -76,6 +192,36 @@ function json(res, status, payload) {
 function text(res, status, body) {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
   res.end(body);
+}
+
+function clientIp(req) {
+  return String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "")
+    .split(",")[0]
+    .trim();
+}
+
+function rateLimitForRoute(pathname) {
+  if (pathname === "/api/staff/login") return { limit: 10, windowMs: 60 * 1000 };
+  if (pathname === "/api/whatsapp/webhook") return { limit: 60, windowMs: 60 * 1000 };
+  if (pathname === "/api/customer/activation") return { limit: 20, windowMs: 60 * 1000 };
+  return { limit: 240, windowMs: 60 * 1000 };
+}
+
+function enforceRateLimit(req, res, pathname) {
+  const policy = rateLimitForRoute(pathname);
+  const now = Date.now();
+  const key = `${clientIp(req)}:${pathname}`;
+  const bucket = rateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    rateBuckets.set(key, { count: 1, resetAt: now + policy.windowMs });
+    return true;
+  }
+  bucket.count += 1;
+  if (bucket.count <= policy.limit) return true;
+  json(res, 429, { error: "Too many requests. Try again shortly." }, {
+    "Retry-After": String(Math.ceil((bucket.resetAt - now) / 1000)),
+  });
+  return false;
 }
 
 function csv(res, filename, rows) {
@@ -90,17 +236,82 @@ function csv(res, filename, rows) {
   res.end(body);
 }
 
-function staffOk(req, roles) {
-  const role = String(req.headers["x-wam-role"] || "");
-  const key = String(req.headers["x-wam-key"] || "");
-  return roles.includes(role) && STAFF_KEYS[role] && key === STAFF_KEYS[role];
+function parseCookies(req) {
+  return Object.fromEntries(String(req.headers.cookie || "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const index = part.indexOf("=");
+      return index >= 0 ? [part.slice(0, index), decodeURIComponent(part.slice(index + 1))] : [part, ""];
+    }));
 }
 
-function requireStaff(req, res, roles) {
-  if (staffOk(req, roles)) return true;
+function signStaffSession(user, authVersion) {
+  const payload = {
+    userId: user.id,
+    username: user.username,
+    role: user.role,
+    sessionVersion: user.sessionVersion || 1,
+    authVersion: authVersion || 1,
+    exp: Math.floor(Date.now() / 1000) + STAFF_SESSION_SECONDS,
+    nonce: crypto.randomBytes(12).toString("base64url"),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = crypto.createHmac("sha256", STAFF_SESSION_SECRET).update(encoded).digest("base64url");
+  return `${encoded}.${signature}`;
+}
+
+function verifyStaffSession(token) {
+  const [encoded, signature] = String(token || "").split(".");
+  if (!encoded || !signature) return null;
+  const expected = crypto.createHmac("sha256", STAFF_SESSION_SECRET).update(encoded).digest("base64url");
+  if (Buffer.byteLength(signature) !== Buffer.byteLength(expected)) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
+  const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  if (!payload.role || !payload.userId || Number(payload.exp || 0) < Math.floor(Date.now() / 1000)) return null;
+  return payload;
+}
+
+function staffCookie(session) {
+  const secure = PUBLIC_BASE_URL.startsWith("https://") ? "; Secure" : "";
+  return `wam_staff=${encodeURIComponent(session)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${STAFF_SESSION_SECONDS}${secure}`;
+}
+
+function clearStaffCookie() {
+  const secure = PUBLIC_BASE_URL.startsWith("https://") ? "; Secure" : "";
+  return `wam_staff=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure}`;
+}
+
+function validWhatsAppSignature(rawBody, signatureHeader) {
+  if (!WHATSAPP_APP_SECRET) return true;
+  const expected = `sha256=${crypto.createHmac("sha256", WHATSAPP_APP_SECRET).update(rawBody).digest("hex")}`;
+  if (!signatureHeader || Buffer.byteLength(signatureHeader) !== Buffer.byteLength(expected)) return false;
+  return crypto.timingSafeEqual(Buffer.from(signatureHeader), Buffer.from(expected));
+}
+
+function getSessionUser(req, db) {
+  const session = verifyStaffSession(parseCookies(req).wam_staff);
+  if (!session) return null;
+  if (Number(session.authVersion || 0) !== Number(db.settings?.authVersion || 1)) return null;
+  const user = (db.settings?.staffUsers || []).find((item) => item.id === session.userId);
+  if (!user || !user.active) return null;
+  if (Number(session.sessionVersion || 0) !== Number(user.sessionVersion || 1)) return null;
+  return user;
+}
+
+function staffOk(req, db, roles) {
+  const sessionUser = getSessionUser(req, db);
+  if (sessionUser && roles.includes(sessionUser.role)) return true;
+  const role = String(req.headers["x-wam-role"] || "");
+  const key = String(req.headers["x-wam-key"] || "");
+  return roles.includes(role) && getStaffKey(db, role) && key === getStaffKey(db, role);
+}
+
+function requireStaff(req, res, db, roles) {
+  if (staffOk(req, db, roles)) return true;
   json(res, 401, {
     error: `Staff access required: ${roles.join(" or ")}`,
-    demoKeys: "Default MVP keys are admin123, auditor123, pdi123. Change them with ADMIN_KEY/AUDITOR_KEY/PDI_KEY.",
   });
   return false;
 }
@@ -126,6 +337,14 @@ function readBody(req, maxBytes = 25 * 1024 * 1024) {
 async function readJson(req) {
   const body = await readBody(req);
   return body ? JSON.parse(body) : {};
+}
+
+async function readJsonWithRawBody(req) {
+  const body = await readBody(req);
+  return {
+    body,
+    payload: body ? JSON.parse(body) : {},
+  };
 }
 
 function uid(prefix = "") {
@@ -159,6 +378,146 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
+  const hash = crypto.scryptSync(String(password), salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+}
+
+function verifyPassword(password, storedHash) {
+  const [salt, expected] = String(storedHash || "").split(":");
+  if (!salt || !expected) return false;
+  const actual = crypto.scryptSync(String(password), salt, 64).toString("hex");
+  if (Buffer.byteLength(actual) !== Buffer.byteLength(expected)) return false;
+  return crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+
+function makeStaffUserRecord({ id, username, displayName, role, password, passwordHash, active = true, sessionVersion = 1, createdAt, updatedAt }) {
+  const timestamp = updatedAt || createdAt || nowIso();
+  return {
+    id: id || uid("usr_"),
+    username: String(username || "").trim().toLowerCase(),
+    displayName: String(displayName || username || "").trim(),
+    role,
+    passwordHash: passwordHash || hashPassword(password || crypto.randomBytes(12).toString("hex")),
+    active,
+    sessionVersion,
+    createdAt: createdAt || timestamp,
+    updatedAt: timestamp,
+  };
+}
+
+function normalizeDb(db) {
+  const normalized = db || defaultStore();
+  normalized.cars ||= [];
+  normalized.qrTokens ||= [];
+  normalized.activations ||= [];
+  normalized.auditLog ||= [];
+  normalized.manuals ||= [];
+  normalized.settings ||= {};
+  normalized.settings.whatsappNumber ||= WHATSAPP_NUMBER;
+  normalized.settings.publicBaseUrl ||= PUBLIC_BASE_URL;
+  normalized.settings.authVersion ||= 1;
+  normalized.settings.brands ||= [];
+  normalized.settings.models ||= [];
+  normalized.settings.staffRoles ||= {};
+  normalized.settings.staffUsers ||= [];
+  for (const [role, fallbackKey] of Object.entries(STAFF_KEYS)) {
+    normalized.settings.staffRoles[role] ||= {
+      label: STAFF_ROLE_LABELS[role],
+      key: fallbackKey,
+      updatedAt: nowIso(),
+    };
+    normalized.settings.staffRoles[role].label ||= STAFF_ROLE_LABELS[role];
+    normalized.settings.staffRoles[role].key ||= fallbackKey;
+  }
+  const existingUsernames = new Set(normalized.settings.staffUsers.map((user) => String(user.username || "").toLowerCase()));
+  for (const [role, fallbackKey] of Object.entries(STAFF_KEYS)) {
+    if (!existingUsernames.has(role)) {
+      normalized.settings.staffUsers.push(makeStaffUserRecord({
+        username: role,
+        displayName: STAFF_ROLE_LABELS[role],
+        role,
+        password: fallbackKey,
+      }));
+    }
+  }
+  normalized.settings.brands = normalized.settings.brands
+    .map((brand) => ({
+      id: brand.id || uid("br_"),
+      name: String(brand.name || "").trim(),
+      updatedAt: brand.updatedAt || nowIso(),
+    }))
+    .filter((brand) => brand.name);
+  normalized.settings.models = normalized.settings.models
+    .map((model) => ({
+      id: model.id || uid("mdl_"),
+      brandId: model.brandId || "",
+      name: String(model.name || "").trim(),
+      manualUrl: String(model.manualUrl || "").trim(),
+      updatedAt: model.updatedAt || nowIso(),
+    }))
+    .filter((model) => model.name);
+  normalized.cars = normalized.cars.map((car) => {
+    const next = { ...car };
+    delete next.branch;
+    delete next.manualUrl;
+    return next;
+  });
+  normalized.settings.staffUsers = normalized.settings.staffUsers.map((user) => makeStaffUserRecord(user));
+  return normalized;
+}
+
+function getStaffKey(db, role) {
+  return db.settings?.staffRoles?.[role]?.key || STAFF_KEYS[role] || "";
+}
+
+function getStaffUser(db, username) {
+  return (db.settings?.staffUsers || []).find((user) => String(user.username || "").toLowerCase() === String(username || "").trim().toLowerCase()) || null;
+}
+
+function publicStaffUsers(db) {
+  return (db.settings?.staffUsers || []).map((user) => ({
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    active: Boolean(user.active),
+    updatedAt: user.updatedAt || "",
+  }));
+}
+
+function publicStaffRoles(db) {
+  return Object.entries(STAFF_ROLE_LABELS).map(([role, label]) => ({
+    role,
+    label,
+    hasKey: Boolean(getStaffKey(db, role)),
+    updatedAt: db.settings?.staffRoles?.[role]?.updatedAt || "",
+  }));
+}
+
+function publicBrands(db) {
+  return (db.settings?.brands || []).map((brand) => ({
+    id: brand.id,
+    name: brand.name,
+    updatedAt: brand.updatedAt || "",
+  }));
+}
+
+function publicModels(db) {
+  return (db.settings?.models || []).map((model) => {
+    const brand = (db.settings?.brands || []).find((item) => item.id === model.brandId);
+    return {
+      id: model.id,
+      brandId: model.brandId,
+      brandName: brand?.name || "",
+      name: model.name,
+      manualUrl: model.manualUrl || "",
+      manualFileName: model.manualUrl ? path.basename(model.manualUrl) : "",
+      updatedAt: model.updatedAt || "",
+    };
+  });
+}
+
 function log(db, actor, action, details = {}) {
   db.auditLog.unshift({
     id: uid("log_"),
@@ -182,6 +541,243 @@ function parseCars(input) {
   });
 }
 
+function parseCarsWorkbook(base64) {
+  const workbook = XLSX.read(Buffer.from(String(base64 || ""), "base64"), { type: "buffer" });
+  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+  if (!firstSheet) return [];
+  return XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+}
+
+function toCarRecord(car) {
+  return {
+    id: car.id || uid("car_"),
+    vin: normalizeVin(car.vin || car.VIN || car.chassis || car.chassisNumber),
+    engineNumber: normalizeVin(car.engineNumber || car.engine || car.motor || ""),
+    brand: String(car.brand || car.make || "").trim(),
+    model: String(car.model || "").trim(),
+    year: String(car.year || "").trim(),
+    color: String(car.color || "").trim(),
+    warrantyMonths: Number(car.warrantyMonths || car.warranty || 36),
+    status: car.status || "not_activated",
+    createdAt: car.createdAt || nowIso(),
+  };
+}
+
+function hasCarContent(car) {
+  return [
+    car.vin,
+    car.engineNumber,
+    car.brand,
+    car.model,
+    car.year,
+    car.color,
+    car.warrantyMonths,
+  ].some((value) => String(value || "").trim());
+}
+
+function upsertCars(db, cars) {
+  for (const car of cars) {
+    const index = db.cars.findIndex((existing) => existing.vin === car.vin);
+    if (index >= 0) db.cars[index] = { ...db.cars[index], ...car };
+    else db.cars.push(car);
+  }
+}
+
+function validateCarRecord(db, car, rowLabel = "row") {
+  const errors = [];
+  if (!car.vin) {
+    errors.push(`${rowLabel}: VIN is required`);
+  } else if (car.vin.length !== 17) {
+    errors.push(`${rowLabel}: VIN must be exactly 17 characters`);
+  }
+
+  const brandName = String(car.brand || "").trim().toLowerCase();
+  const modelName = String(car.model || "").trim().toLowerCase();
+  const brand = (db.settings?.brands || []).find((item) => item.name.trim().toLowerCase() === brandName);
+
+  if (!brandName) {
+    errors.push(`${rowLabel}: brand is required`);
+  } else if (!brand) {
+    errors.push(`${rowLabel}: brand "${car.brand}" is not defined in settings`);
+  }
+
+  if (!modelName) {
+    errors.push(`${rowLabel}: model is required`);
+  } else if (!brand) {
+    errors.push(`${rowLabel}: model "${car.model}" cannot be validated until the brand exists`);
+  } else {
+    const model = (db.settings?.models || []).find((item) =>
+      item.brandId === brand.id && item.name.trim().toLowerCase() === modelName);
+    if (!model) {
+      errors.push(`${rowLabel}: model "${car.model}" is not linked to brand "${car.brand}"`);
+    }
+  }
+
+  return errors;
+}
+
+function validateCarsOrThrow(db, cars) {
+  const errors = cars.flatMap((car, index) => validateCarRecord(db, car, `row ${index + 1}`));
+  const seen = new Map();
+  cars.forEach((car, index) => {
+    if (!car.vin) return;
+    if (seen.has(car.vin)) {
+      errors.push(`row ${index + 1}: duplicate VIN "${car.vin}" also appears in row ${seen.get(car.vin)}`);
+    } else {
+      seen.set(car.vin, index + 1);
+    }
+  });
+  if (errors.length) {
+    const error = new Error(errors.join("\n"));
+    error.validationErrors = errors;
+    throw error;
+  }
+}
+
+async function buildCarsTemplateWorkbook(db) {
+  const workbook = new ExcelJS.Workbook();
+  const carsSheet = workbook.addWorksheet("Cars");
+  const listsSheet = workbook.addWorksheet("Lists");
+
+  const usedNames = new Set();
+  const brandEntries = (db.settings?.brands || [])
+    .map((brand) => {
+      const safeName = uniqueExcelName(brand.name, usedNames);
+      return {
+        id: brand.id,
+        name: brand.name,
+        safeName,
+        models: [],
+      };
+    })
+    .filter((brand) => brand.name);
+  const brandById = new Map(brandEntries.map((brand) => [brand.id, brand]));
+  for (const model of db.settings?.models || []) {
+    const brand = brandById.get(model.brandId);
+    if (!brand || !model.name) continue;
+    brand.models.push(model.name);
+  }
+
+  carsSheet.columns = [
+    { header: "vin", key: "vin", width: 22 },
+    { header: "engineNumber", key: "engineNumber", width: 20 },
+    { header: "brand", key: "brand", width: 18 },
+    { header: "model", key: "model", width: 18 },
+    { header: "year", key: "year", width: 12 },
+    { header: "color", key: "color", width: 14 },
+    { header: "warrantyMonths", key: "warrantyMonths", width: 18 },
+  ];
+  const firstBrand = brandEntries[0];
+  carsSheet.addRow({
+    vin: "TESTVIN00112345678",
+    engineNumber: "ENG001",
+    brand: firstBrand?.name || "",
+    model: firstBrand?.models[0] || "",
+    year: "2026",
+    color: "White",
+    warrantyMonths: 36,
+  });
+  carsSheet.getRow(1).font = { bold: true };
+
+  listsSheet.getCell("A1").value = "Brands";
+  brandEntries.forEach((brand, index) => {
+    listsSheet.getCell(index + 2, 1).value = brand.name;
+  });
+  listsSheet.getCell("B1").value = "BrandKey";
+  listsSheet.getCell("C1").value = "ModelName";
+  brandEntries.forEach((brand, index) => {
+    listsSheet.getCell(index + 2, 2).value = brand.safeName;
+    brand.models.forEach((model, modelIndex) => {
+      listsSheet.getCell(modelIndex + 2, 3 + index).value = model;
+    });
+    const range = brand.models.length
+      ? `Lists!$${columnLetter(3 + index)}$2:$${columnLetter(3 + index)}$${brand.models.length + 1}`
+      : "Lists!$Z$1:$Z$1";
+    workbook.definedNames.add(brand.safeName, range);
+  });
+  listsSheet.state = "hidden";
+  listsSheet.getCell("Z1").value = "";
+
+  if (brandEntries.length) {
+    workbook.definedNames.add("BrandOptions", `Lists!$A$2:$A$${brandEntries.length + 1}`);
+  }
+
+  for (let row = 2; row <= 300; row += 1) {
+    carsSheet.getCell(`A${row}`).dataValidation = {
+      type: "textLength",
+      operator: "equal",
+      formulae: [17],
+      showErrorMessage: true,
+      errorTitle: "Invalid VIN",
+      error: "VIN must be exactly 17 characters.",
+    };
+    if (brandEntries.length) {
+      carsSheet.getCell(`C${row}`).dataValidation = {
+        type: "list",
+        allowBlank: false,
+        formulae: ["BrandOptions"],
+        showErrorMessage: true,
+        errorTitle: "Invalid brand",
+        error: "Choose a brand from the saved settings list.",
+      };
+    }
+    if (brandEntries.some((brand) => brand.models.length)) {
+      carsSheet.getCell(`D${row}`).dataValidation = {
+        type: "list",
+        allowBlank: false,
+        formulae: [`INDIRECT(VLOOKUP($C${row},Lists!$A$2:$B$${brandEntries.length + 1},2,FALSE))`],
+        showErrorMessage: true,
+        errorTitle: "Invalid model",
+        error: "Choose a model from the selected brand list.",
+      };
+    }
+  }
+
+  return workbook.xlsx.writeBuffer();
+}
+
+function safeExcelName(value) {
+  const normalized = String(value || "")
+    .trim()
+    .replace(/[^A-Za-z0-9_]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^(\d)/, "_$1");
+  return normalized || "Brand";
+}
+
+function uniqueExcelName(value, usedNames) {
+  const base = safeExcelName(value);
+  let name = base;
+  let index = 2;
+  while (usedNames.has(name)) {
+    name = `${base}_${index}`;
+    index += 1;
+  }
+  usedNames.add(name);
+  return name;
+}
+
+function columnLetter(index) {
+  let n = index;
+  let result = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    result = String.fromCharCode(65 + rem) + result;
+    n = Math.floor((n - 1) / 26);
+  }
+  return result;
+}
+
+function resolveModelManualUrl(db, car) {
+  const brandName = String(car.brand || "").trim().toLowerCase();
+  const modelName = String(car.model || "").trim().toLowerCase();
+  if (!brandName || !modelName) return "";
+  const brand = (db.settings?.brands || []).find((item) => item.name.trim().toLowerCase() === brandName);
+  if (!brand) return "";
+  const model = (db.settings?.models || []).find((item) => item.brandId === brand.id && item.name.trim().toLowerCase() === modelName);
+  return model?.manualUrl || "";
+}
+
 function publicTokenUrl(token) {
   return `${PUBLIC_BASE_URL}/activate?t=${encodeURIComponent(token)}`;
 }
@@ -197,34 +793,579 @@ function saveDataUrl(dataUrl, activationId, docType) {
   return `/uploads/${filename}`;
 }
 
-function localOcrFirstPass(documents) {
+function saveManualPdfDataUrl(dataUrl, modelId) {
+  if (!dataUrl || !dataUrl.startsWith("data:application/pdf;base64,")) return "";
+  const base64 = dataUrl.slice("data:application/pdf;base64,".length);
+  const filename = `${modelId}_owner_manual.pdf`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, filename), Buffer.from(base64, "base64"));
+  return `/uploads/${filename}`;
+}
+
+function uploadUrlToPath(url) {
+  if (!url || !String(url).startsWith("/uploads/")) return null;
+  const uploadPath = path.normalize(path.join(ROOT, url));
+  if (!uploadPath.startsWith(UPLOAD_DIR)) return null;
+  return uploadPath;
+}
+
+function deleteUploadUrl(url) {
+  const filePath = uploadUrlToPath(url);
+  if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
+}
+
+const OCR_NAME_STOP_WORDS = [
+  "بطاقة", "تحقيق", "الشخصية", "جمهورية", "مصر", "العربية", "وزارة", "الداخلية", "ادارة", "إدارة",
+  "مرور", "وحده", "وحدة", "الاهرام", "حدائق", "شركة", "اوتو", "ايجيبت", "التجاره", "التجارة",
+  "ممثل", "خدمة", "العملاء", "رخصة", "تسيير", "ملاكى", "ملاكي", "مصرى", "مصري", "ذكر", "متزوج",
+  "البطاقة", "سارية", "حتى", "تاريخ", "التحرير", "نهاية", "الترخيص",
+  "الطالبيه", "طالبيه", "الهرم", "الجيزة", "الجيزه", "جيزة", "جيزه", "اش", "أش", "رخصه", "رخه",
+];
+
+function ocrTextMap(rawText) {
+  if (!rawText) return {};
+  if (typeof rawText === "string") return { combined: rawText };
+  return rawText;
+}
+
+function ocrLines(rawText) {
+  return String(rawText || "")
+    .split(/\r?\n/)
+    .map((line) => normalizeDigits(line).replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+function mergedOcrText(texts) {
+  const seen = new Set();
+  const lines = [];
+  for (const text of texts || []) {
+    for (const line of ocrLines(text)) {
+      const key = line.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      lines.push(line);
+    }
+  }
+  return lines.join("\n");
+}
+
+function uniqueValues(values) {
+  return [...new Set((values || []).filter(Boolean))];
+}
+
+function cleanArabicField(value, { keepDash = false } = {}) {
+  const normalized = normalizeDigits(String(value || ""));
+  const pattern = keepDash ? /[^\u0600-\u06FF0-9\- ]+/g : /[^\u0600-\u06FF ]+/g;
+  return normalized.replace(pattern, " ").replace(/\s+/g, " ").trim().replace(/^-+|-+$/g, "");
+}
+
+function cleanAddressField(value) {
+  return cleanArabicField(value, { keepDash: true })
+    .replace(/الذين/g, "الدين")
+    .replace(/الجسيزة/g, "الجيزة")
+    .replace(/الجسيزه/g, "الجيزه")
+    .replace(/الظالبيه/g, "الطالبيه")
+    .replace(/جميده/g, "حميده")
+    .replace(/اش/g, "ش")
+    .replace(/أش/g, "ش")
+    .replace(/\b\d+\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^-+|-+$/g, "");
+}
+
+function rankFrequentValues(values, scoreFn = (value) => value.length) {
+  const counts = new Map();
+  for (const value of values || []) counts.set(value, (counts.get(value) || 0) + 1);
+  return [...counts.entries()]
+    .sort((a, b) => {
+      const countGap = b[1] - a[1];
+      if (countGap) return countGap;
+      const scoreGap = scoreFn(b[0]) - scoreFn(a[0]);
+      if (scoreGap) return scoreGap;
+      return b[0].length - a[0].length;
+    })
+    .map(([value]) => value);
+}
+
+function extractBestArabicName(texts) {
+  const candidates = (texts || []).flatMap((text) => ocrLines(text)
+    .map((line) => (line.match(/[\u0600-\u06FF]{2,}/g) || []).join(" ").trim())
+    .filter((line) => line && !/\d/.test(line))
+    .filter((line) => !/[-/]/.test(line))
+    .filter((line) => (line.match(/[\u0600-\u06FF]{2,}/g) || []).length >= 3)
+    .filter((line) => !OCR_NAME_STOP_WORDS.some((word) => line.includes(word))));
+  return rankFrequentValues(candidates, (value) => (value.match(/[\u0600-\u06FF]{2,}/g) || []).length * 10 + value.length)[0] || "";
+}
+
+function isCredibleArabicName(value) {
+  const words = String(value || "").match(/[\u0600-\u06FF]{2,}/g) || [];
+  return words.length >= 4 && words.join("").length >= 12;
+}
+
+function isCredibleArabicAddress(value) {
+  const words = String(value || "").match(/[\u0600-\u06FF]{2,}/g) || [];
+  return words.length >= 3 && words.join("").length >= 10;
+}
+
+function arabicWordTokens(value) {
+  return cleanArabicField(value).split(/\s+/).filter((word) => word.length >= 2);
+}
+
+function shouldPreferCustomerName(customerName, licenseName) {
+  if (!isCredibleArabicName(customerName) || !isCredibleArabicName(licenseName)) return false;
+  const customerWords = arabicWordTokens(customerName);
+  const licenseWords = arabicWordTokens(licenseName);
+  const overlap = licenseWords.filter((word) => customerWords.some((candidate) => candidate === word || candidate.includes(word) || word.includes(candidate)));
+  return overlap.length >= Math.max(3, Math.min(customerWords.length, licenseWords.length) - 1) && customerWords.length >= licenseWords.length - 1;
+}
+
+function fieldCandidateValues(fieldCandidates, key) {
+  return uniqueValues([...(fieldCandidates?.[key] || [])].map((value) => String(value || "").trim()).filter(Boolean));
+}
+
+function sanitizeArabicNameCandidate(value) {
+  const words = cleanArabicField(value).split(/\s+/).filter(Boolean);
+  return words.filter((word) => !OCR_NAME_STOP_WORDS.includes(word)).join(" ").trim();
+}
+
+function pickBestArabicName(candidates, fallbackTexts = []) {
+  const cleaned = rankFrequentValues(uniqueValues((candidates || [])
+    .map((value) => sanitizeArabicNameCandidate(value))
+    .filter(Boolean)
+    .filter((value) => (value.match(/[\u0600-\u06FF]{2,}/g) || []).length >= 3)), (value) => {
+    const words = value.match(/[\u0600-\u06FF]{2,}/g) || [];
+    return words.length * 10 + value.length;
+  });
+  const direct = cleaned.find((value) => isCredibleArabicName(value)) || cleaned[0] || "";
+  const fallback = extractBestArabicName(fallbackTexts);
+  return isCredibleArabicName(direct) ? direct : (isCredibleArabicName(fallback) ? fallback : direct || fallback);
+}
+
+function pickBestArabicAddress(candidates) {
+  const cleaned = rankFrequentValues(uniqueValues((candidates || [])
+    .map((value) => cleanAddressField(value))
+    .filter(Boolean)), (value) => value.length);
+  return cleaned.find((value) => isCredibleArabicAddress(value)) || cleaned[0] || "";
+}
+
+function pickBestNationalId(candidateValues = [], texts = []) {
+  const candidates = [];
+  for (const value of candidateValues || []) {
+    const digits = normalizeDigits(value).replace(/\D/g, "");
+    if (digits) candidates.push(digits);
+  }
+  for (const text of texts || []) {
+    const normalized = normalizeDigits(text || "");
+    candidates.push(...(normalized.match(/\b[23]\d{13}\b/g) || []));
+    for (const line of ocrLines(normalized)) {
+      const digits = line.replace(/[^\d]/g, "");
+      if (/^[23]\d{13}$/.test(digits)) candidates.push(digits);
+    }
+  }
+  return rankFrequentValues(candidates.filter((value) => /^[23]\d{13}$/.test(value)))[0] || "";
+}
+
+function extractLabeledValue(texts, labels, valueRegex) {
+  for (const text of texts || []) {
+    for (const line of ocrLines(text)) {
+      if (!labels.some((label) => line.includes(label))) continue;
+      const match = line.toUpperCase().match(valueRegex);
+      if (match?.[0]) return match[0];
+    }
+  }
+  return "";
+}
+
+function extractChassisNumber(texts) {
+  const candidates = [];
+  const labeled = extractLabeledValue(texts, ["شاسيه"], /\b\d{8,17}\b/);
+  if (labeled) candidates.push(labeled);
+  for (const text of texts || []) {
+    candidates.push(...(normalizeDigits(text || "").match(/\b\d{8,17}\b/g) || []));
+  }
+  return rankFrequentValues(candidates.filter((value) => !/^[23]\d{13}$/.test(value)), (value) => 20 - Math.abs(value.length - 11))[0] || "";
+}
+
+function extractEngineNumber(texts) {
+  const labeled = extractLabeledValue(texts, ["موتور"], /\b[A-Z]{1,4}\d{3,8}\b/);
+  if (labeled) return labeled;
+  const candidates = uniqueValues((texts || []).flatMap((text) => String(text || "").toUpperCase().match(/\b[A-Z]{1,4}\d{3,8}\b/g) || []))
+    .sort((a, b) => b.length - a.length);
+  return candidates[0] || "";
+}
+
+function normalizePlateCandidate(value) {
+  const normalized = normalizeDigits(String(value || "").toUpperCase());
+  const digits = (normalized.match(/\d+/g) || []).join("");
+  const letters = (normalized.match(/[\u0600-\u06FFA-Z]+/g) || []).join("");
+  if (digits && letters) return `${digits} ${letters}`.trim();
+  return normalized.replace(/[^\u0600-\u06FFA-Z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function isPlausiblePlateNumber(value) {
+  const normalized = normalizePlateCandidate(value);
+  const digits = (normalized.match(/\d+/g) || []).join("");
+  const letters = (normalized.match(/[\u0600-\u06FF]+/g) || []).join("");
+  return digits.length >= 3 && digits.length <= 4 && letters.length >= 1 && letters.length <= 3;
+}
+
+function extractPlateNumber(texts, candidates = []) {
+  const direct = rankFrequentValues(uniqueValues((candidates || []).map(normalizePlateCandidate).filter(isPlausiblePlateNumber)), (value) => value.length)[0];
+  if (direct) return direct;
+  for (const text of texts || []) {
+    for (const line of ocrLines(text)) {
+      const match = line.match(/\b\d{3,4}\s*[A-Z\u0600-\u06FF]{1,4}\b|\b[A-Z\u0600-\u06FF]{1,4}\s*\d{3,4}\b/i);
+      if (match?.[0] && isPlausiblePlateNumber(match[0])) return normalizePlateCandidate(match[0]);
+    }
+  }
+  return "";
+}
+
+function extractDateCandidates(texts) {
+  return uniqueValues((texts || []).flatMap((text) => {
+    const normalized = normalizeDigits(text || "");
+    return normalized.match(/\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b/g) || [];
+  }));
+}
+
+function extractOcrFields(rawText, fieldCandidates = {}) {
+  const textByDoc = ocrTextMap(rawText);
+  const allTexts = Object.values(textByDoc);
+  const idTexts = [textByDoc.national_id_front, textByDoc.national_id_back].filter(Boolean);
+  const licenseFrontTexts = [textByDoc.car_license_front].filter(Boolean);
+  const licenseBackTexts = [textByDoc.car_license_back].filter(Boolean);
+  const invoiceTexts = [textByDoc.invoice].filter(Boolean);
+  const combinedText = mergedOcrText(allTexts);
+  const normalizedCombined = normalizeDigits(combinedText);
+  const vinMatch = normalizedCombined.match(/\b[A-HJ-NPR-Z0-9]{17}\b/i);
+  const issueDates = extractDateCandidates(licenseFrontTexts);
+  const expiryDates = extractDateCandidates([...licenseFrontTexts, ...licenseBackTexts]);
+  const purchaseDates = extractDateCandidates(invoiceTexts);
+  const customerNameAr = pickBestArabicName(fieldCandidateValues(fieldCandidates, "customerNameAr"), idTexts);
+  const licenseOwnerCandidate = pickBestArabicName(fieldCandidateValues(fieldCandidates, "licenseOwnerNameAr"), licenseFrontTexts.length ? licenseFrontTexts : allTexts) || customerNameAr;
+  const licenseOwnerNameAr = shouldPreferCustomerName(customerNameAr, licenseOwnerCandidate) ? customerNameAr : licenseOwnerCandidate;
+  const customerAddressAr = pickBestArabicAddress(fieldCandidateValues(fieldCandidates, "customerAddressAr"));
+  const licenseAddressAr = pickBestArabicAddress(fieldCandidateValues(fieldCandidates, "licenseAddressAr")) || customerAddressAr;
+  const jobTitleAr = pickBestArabicAddress(fieldCandidateValues(fieldCandidates, "jobTitleAr"));
+  const companyNameAr = pickBestArabicAddress(fieldCandidateValues(fieldCandidates, "companyNameAr"));
+  const fieldVin = rankFrequentValues(uniqueValues(fieldCandidateValues(fieldCandidates, "vin")
+    .map((value) => normalizeDigits(value).toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, ""))), (value) => value.length)[0] || "";
+  const fieldChassis = rankFrequentValues(uniqueValues(fieldCandidateValues(fieldCandidates, "chassisNumber")
+    .map((value) => normalizeDigits(value).replace(/\D/g, ""))
+    .filter(Boolean)), (value) => 20 - Math.abs(value.length - 11))[0] || "";
+  const fieldEngine = rankFrequentValues(uniqueValues(fieldCandidateValues(fieldCandidates, "engineNumber")
+    .map((value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, ""))
+    .filter(Boolean)), (value) => value.length)[0] || "";
+  return {
+    customerNameAr: isCredibleArabicName(customerNameAr) ? customerNameAr : licenseOwnerNameAr,
+    customerAddressAr,
+    nationalId: pickBestNationalId(fieldCandidateValues(fieldCandidates, "nationalId"), idTexts),
+    licenseOwnerNameAr,
+    licenseAddressAr,
+    jobTitleAr,
+    companyNameAr,
+    plateNumber: extractPlateNumber([...licenseFrontTexts, ...idTexts], fieldCandidateValues(fieldCandidates, "plateNumber")),
+    vin: fieldVin || vinMatch?.[0]?.toUpperCase() || "",
+    chassisNumber: fieldChassis || extractChassisNumber(licenseBackTexts),
+    engineNumber: fieldEngine || extractEngineNumber(licenseBackTexts),
+    invoiceNumber: "",
+    purchaseDate: purchaseDates[0] || "",
+    issueDate: issueDates[0] || "",
+    expiryDate: expiryDates[0] || "",
+  };
+}
+
+function validateOcrResult(ocr, submittedDocTypes = []) {
+  const extracted = ocr?.extracted || {};
+  const rawText = ocr?.rawText || {};
+  const errors = ocr?.errors || {};
+  const nationalId = normalizeDigits(extracted.nationalId || "").replace(/\D/g, "");
+  const vin = String(extracted.vin || "").toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, "");
+  const chassisNumber = normalizeDigits(extracted.chassisNumber || "").replace(/\D/g, "");
+  const engineNumber = String(extracted.engineNumber || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const plateNumber = normalizeDigits(extracted.plateNumber || "").trim().replace(/\s+/g, " ");
+  const customerNameAr = cleanArabicField(extracted.customerNameAr || "");
+  const customerAddressAr = cleanAddressField(extracted.customerAddressAr || "");
+  const documents = Object.fromEntries(submittedDocTypes.map((docType) => {
+    const text = String(rawText[docType] || "");
+    const error = String(errors[docType] || "");
+    return [docType, {
+      provided: true,
+      hasText: Boolean(text.trim()),
+      characters: text.length,
+      error,
+    }];
+  }));
+  const checks = {
+    customerName: {
+      label: "Customer name",
+      value: customerNameAr,
+      present: Boolean(customerNameAr),
+      valid: Boolean(customerNameAr && isCredibleArabicName(customerNameAr)),
+    },
+    customerAddress: {
+      label: "Customer address",
+      value: customerAddressAr,
+      present: Boolean(customerAddressAr),
+      valid: Boolean(customerAddressAr && isCredibleArabicAddress(customerAddressAr)),
+    },
+    nationalId: {
+      label: "National ID",
+      value: nationalId,
+      present: Boolean(nationalId),
+      valid: Boolean(nationalId && /^[23]\d{13}$/.test(nationalId)),
+    },
+    vin: {
+      label: "VIN / chassis",
+      value: vin || chassisNumber,
+      present: Boolean(vin || chassisNumber),
+      valid: Boolean((vin && /^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) || (chassisNumber && /^\d{8,17}$/.test(chassisNumber))),
+      partial: Boolean(vin && vin.length >= 10 && vin.length < 17),
+    },
+    engineNumber: {
+      label: "Engine number",
+      value: engineNumber,
+      present: Boolean(engineNumber),
+      valid: Boolean(engineNumber && /^[A-Z]{1,4}\d{3,8}$/.test(engineNumber)),
+    },
+    plateNumber: {
+      label: "Plate number",
+      value: plateNumber,
+      present: Boolean(plateNumber),
+      valid: Boolean(plateNumber && isPlausiblePlateNumber(plateNumber)),
+    },
+  };
+  const warnings = [];
+  if (!checks.customerName.present) warnings.push("No credible Arabic customer name was detected.");
+  else if (!checks.customerName.valid) warnings.push("A customer name-like value was detected but it needs review.");
+  if (!checks.customerAddress.present) warnings.push("No customer address was detected.");
+  else if (!checks.customerAddress.valid) warnings.push("An address-like value was detected but it needs review.");
+  if (!checks.nationalId.present) warnings.push("No 14-digit Egyptian national ID was detected.");
+  else if (!checks.nationalId.valid) warnings.push("A national ID-like value was detected but it did not pass the prefix and length check.");
+  if (!checks.vin.present) warnings.push("No VIN or chassis number was detected.");
+  else if (!checks.vin.valid) warnings.push(checks.vin.partial
+    ? "A partial VIN-like value was detected. Review the raw OCR text."
+    : "A vehicle identifier was detected but it did not match a full VIN or a plausible chassis number.");
+  if (!checks.engineNumber.present) warnings.push("No engine number was detected.");
+  else if (!checks.engineNumber.valid) warnings.push("An engine number-like value was detected but it needs review.");
+  if (!checks.plateNumber.present) warnings.push("No plate number pattern was detected.");
+  if (!Object.values(rawText).some((text) => String(text || "").trim())) {
+    warnings.push("Tesseract did not return readable text from the uploaded images.");
+  }
+  if (Object.keys(errors).length) warnings.push("One or more uploaded files could not be processed.");
+  return {
+    submittedDocuments: submittedDocTypes.length,
+    readableDocuments: Object.values(documents).filter((item) => item.hasText).length,
+    documentsWithErrors: Object.values(documents).filter((item) => item.error).length,
+    checks,
+    documents,
+    warnings,
+  };
+}
+
+async function runTesseract(filePath, options = {}) {
+  const args = [
+    filePath,
+    "stdout",
+    "-l",
+    options.lang || "ara+eng",
+    "--psm",
+    String(options.psm || 6),
+  ];
+  if (options.whitelist) args.push("-c", `tessedit_char_whitelist=${options.whitelist}`);
+  const { stdout } = await execFileAsync("tesseract", args, {
+    timeout: 20000,
+    maxBuffer: 1024 * 1024,
+  });
+  return stdout.trim();
+}
+
+async function runRegionalOcr(filePath, docType) {
+  if (!fs.existsSync(OCR_REGION_SCRIPT)) return { regions: {}, fieldCandidates: {}, error: "" };
+  try {
+    const { stdout } = await execFileAsync("python3", [OCR_REGION_SCRIPT, docType, filePath], {
+      timeout: 30000,
+      maxBuffer: 1024 * 1024,
+    });
+    const parsed = JSON.parse(stdout || "{}");
+    return {
+      regions: parsed?.regions && typeof parsed.regions === "object" ? parsed.regions : {},
+      fieldCandidates: parsed?.fieldCandidates && typeof parsed.fieldCandidates === "object" ? parsed.fieldCandidates : {},
+      error: parsed?.error ? String(parsed.error) : "",
+    };
+  } catch (error) {
+    return {
+      regions: {},
+      fieldCandidates: {},
+      error: error.message || "ocr_regions_failed",
+    };
+  }
+}
+
+async function runDocumentOcr(filePath, docType) {
+  const passPlan = [
+    { key: "psm6", psm: 6, lang: "ara+eng" },
+    { key: "psm11", psm: 11, lang: "ara+eng" },
+  ];
+  if (docType === "car_license_back") {
+    passPlan.push({ key: "psm11_alnum", psm: 11, lang: "eng+ara", whitelist: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz٠١٢٣٤٥٦٧٨٩" });
+  }
+  const passes = {};
+  const passErrors = {};
+  for (const pass of passPlan) {
+    try {
+      passes[pass.key] = await runTesseract(filePath, pass);
+    } catch (error) {
+      passErrors[pass.key] = error.message || "ocr_failed";
+    }
+  }
+  const regional = await runRegionalOcr(filePath, docType);
+  return {
+    text: mergedOcrText(Object.values(passes)),
+    passes,
+    regions: regional.regions || {},
+    fieldCandidates: regional.fieldCandidates || {},
+    error: Object.keys(passes).length || Object.keys(regional.fieldCandidates || {}).length
+      ? ""
+      : regional.error || Object.values(passErrors)[0] || "ocr_failed",
+    passErrors,
+  };
+}
+
+async function localOcrFirstPass(documents) {
   const found = Object.values(documents || {}).filter(Boolean).length;
+  const rawText = {};
+  const rawPasses = {};
+  const rawRegions = {};
+  const fieldCandidates = {};
+  const errors = {};
+  for (const [docType, url] of Object.entries(documents || {})) {
+    const filePath = uploadUrlToPath(url);
+    if (!filePath || !fs.existsSync(filePath)) {
+      errors[docType] = "file_not_found";
+      continue;
+    }
+    try {
+      const result = await runDocumentOcr(filePath, docType);
+      rawText[docType] = result.text;
+      rawPasses[docType] = result.passes;
+      rawRegions[docType] = result.regions || {};
+      for (const [field, values] of Object.entries(result.fieldCandidates || {})) {
+        fieldCandidates[field] = uniqueValues([...(fieldCandidates[field] || []), ...(values || [])]);
+      }
+      if (result.error) errors[docType] = result.error;
+    } catch (error) {
+      errors[docType] = error.message || "ocr_failed";
+    }
+  }
+  const combinedText = mergedOcrText(Object.values(rawText));
   return {
     provider: "free-local-first",
-    engine: "Tesseract Arabic adapter placeholder",
-    confidence: found >= 5 ? "needs_auditor_review" : "missing_documents",
-    extracted: {
-      customerNameAr: "",
-      nationalId: "",
-      licenseOwnerNameAr: "",
-      plateNumber: "",
-      vin: "",
-      engineNumber: "",
-      invoiceNumber: "",
-      purchaseDate: "",
-    },
+    engine: "Tesseract local multi-pass ara+eng",
+    confidence: found >= 5 && combinedText ? "needs_auditor_review" : "missing_documents_or_low_confidence",
+    extracted: extractOcrFields(rawText, fieldCandidates),
+    rawText,
+    rawPasses,
+    rawRegions,
+    fieldCandidates,
+    errors,
     notes: [
-      "MVP stores clean scans and sends them to customer/auditor review.",
-      "Install Tesseract Arabic on the onsite server to enable real free OCR in this adapter.",
+      "Local Tesseract OCR result is advisory and remains subject to auditor review.",
+      "Arabic names and owner matching are intentionally not auto-approved.",
       "OpenAI OCR is intentionally not used in this free-first build.",
     ],
   };
 }
 
+function writeCertificatePdf(res, activation, car) {
+  const filename = `${activation.id}-warranty.pdf`;
+  res.writeHead(200, {
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `attachment; filename="${filename}"`,
+  });
+
+  const doc = new PDFDocument({ size: "A4", margin: 56 });
+  doc.pipe(res);
+  doc.fontSize(22).text("Warranty Certificate", { align: "center" });
+  doc.moveDown(0.5);
+  doc.fontSize(10).fillColor("#555").text("Warranty Activation Manager", { align: "center" });
+  doc.moveDown(2);
+
+  doc.fillColor("#111").fontSize(13);
+  const rows = [
+    ["Activation ID", activation.id],
+    ["Customer", activation.customer?.name || ""],
+    ["Phone", activation.customer?.phone || ""],
+    ["VIN", activation.vin],
+    ["Vehicle", `${car.brand || ""} ${car.model || ""} ${car.year || ""}`.trim()],
+    ["Color", car.color || ""],
+    ["Engine", car.engineNumber || ""],
+    ["Warranty Months", String(car.warrantyMonths || 36)],
+    ["Approved At", activation.auditor?.decidedAt || ""],
+    ["Approved By", activation.auditor?.by || ""],
+  ];
+
+  for (const [label, value] of rows) {
+    doc.font("Helvetica-Bold").text(`${label}:`, { continued: true });
+    doc.font("Helvetica").text(` ${value || "-"}`);
+    doc.moveDown(0.35);
+  }
+
+  doc.moveDown(1.5);
+  doc.fontSize(10).fillColor("#555").text(
+    "This certificate confirms that the warranty activation request was reviewed and approved by the authorized auditor.",
+  );
+  doc.moveDown(2);
+  doc.fillColor("#111").fontSize(11).text("Authorized approval");
+  doc.moveTo(56, doc.y + 24).lineTo(240, doc.y + 24).stroke();
+  doc.end();
+}
+
 async function handleApi(req, res, url) {
-  const db = readDb();
+  const db = await readDb();
   const method = req.method;
   const route = url.pathname;
+
+  if (route === "/api/staff/login" && method === "POST") {
+    const payload = await readJson(req);
+    const username = String(payload.username || "").trim().toLowerCase();
+    const password = String(payload.password || "");
+    const user = getStaffUser(db, username);
+    if (!user || !user.active || !verifyPassword(password, user.passwordHash)) {
+      return json(res, 401, { error: "Invalid staff credentials" });
+    }
+    const session = signStaffSession(user, db.settings?.authVersion || 1);
+    return json(res, 200, {
+      user: {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+      },
+      expiresInSeconds: STAFF_SESSION_SECONDS,
+    }, {
+      "Set-Cookie": staffCookie(session),
+    });
+  }
+
+  if (route === "/api/staff/me" && method === "GET") {
+    const session = verifyStaffSession(parseCookies(req).wam_staff);
+    const user = getSessionUser(req, db);
+    if (!session || !user) return json(res, 401, { error: "Not signed in" });
+    return json(res, 200, {
+      user: {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+      },
+      expiresAt: new Date(session.exp * 1000).toISOString(),
+    });
+  }
+
+  if (route === "/api/staff/logout" && method === "POST") {
+    return json(res, 200, { ok: true }, { "Set-Cookie": clearStaffCookie() });
+  }
 
   if (route === "/api/config" && method === "GET") {
     return json(res, 200, {
@@ -237,41 +1378,297 @@ async function handleApi(req, res, url) {
     });
   }
 
+  if (route === "/api/admin/settings/staff-roles" && method === "GET") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    return json(res, 200, {
+      roles: publicStaffRoles(db),
+      sessionHours: STAFF_SESSION_SECONDS / 3600,
+    });
+  }
+
+  if (route === "/api/admin/settings/staff-roles/rotate" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const role = String(payload.role || "");
+    if (!STAFF_ROLE_LABELS[role]) return json(res, 400, { error: "Unknown staff role" });
+    const key = crypto.randomBytes(18).toString("hex");
+    db.settings.staffRoles[role] = {
+      label: STAFF_ROLE_LABELS[role],
+      key,
+      updatedAt: nowIso(),
+    };
+    const defaultUser = getStaffUser(db, role);
+    if (defaultUser) {
+      defaultUser.passwordHash = hashPassword(key);
+      defaultUser.sessionVersion = Number(defaultUser.sessionVersion || 1) + 1;
+      defaultUser.updatedAt = nowIso();
+    }
+    log(db, "admin", "staff_key_rotated", { role });
+    await writeDb(db);
+    return json(res, 200, {
+      role,
+      label: STAFF_ROLE_LABELS[role],
+      key,
+      updatedAt: db.settings.staffRoles[role].updatedAt,
+    });
+  }
+
+  if (route === "/api/admin/settings/staff-users" && method === "GET") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    return json(res, 200, { users: publicStaffUsers(db), roles: Object.keys(STAFF_ROLE_LABELS) });
+  }
+
+  if (route === "/api/admin/settings/staff-users/create" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const username = String(payload.username || "").trim().toLowerCase();
+    const displayName = String(payload.displayName || "").trim();
+    const role = String(payload.role || "");
+    const password = String(payload.password || crypto.randomBytes(9).toString("hex"));
+    if (!username || !/^[a-z0-9._-]{3,32}$/.test(username)) return json(res, 400, { error: "Invalid username" });
+    if (!STAFF_ROLE_LABELS[role]) return json(res, 400, { error: "Unknown role" });
+    if (getStaffUser(db, username)) return json(res, 409, { error: "Username already exists" });
+    const user = makeStaffUserRecord({ username, displayName, role, password, active: true, sessionVersion: 1 });
+    db.settings.staffUsers.push(user);
+    log(db, "admin", "staff_user_created", { username, role });
+    await writeDb(db);
+    return json(res, 201, {
+      user: publicStaffUsers({ settings: { staffUsers: [user] } })[0],
+      password,
+    });
+  }
+
+  if (route === "/api/admin/settings/staff-users/reset-password" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const user = (db.settings?.staffUsers || []).find((item) => item.id === payload.userId);
+    if (!user) return json(res, 404, { error: "Staff user not found" });
+    const password = String(payload.password || crypto.randomBytes(9).toString("hex"));
+    user.passwordHash = hashPassword(password);
+    user.sessionVersion = Number(user.sessionVersion || 1) + 1;
+    user.updatedAt = nowIso();
+    log(db, "admin", "staff_user_password_reset", { username: user.username });
+    await writeDb(db);
+    return json(res, 200, { userId: user.id, password, updatedAt: user.updatedAt });
+  }
+
+  if (route === "/api/admin/settings/staff-users/set-active" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const user = (db.settings?.staffUsers || []).find((item) => item.id === payload.userId);
+    if (!user) return json(res, 404, { error: "Staff user not found" });
+    user.active = Boolean(payload.active);
+    user.sessionVersion = Number(user.sessionVersion || 1) + 1;
+    user.updatedAt = nowIso();
+    log(db, "admin", user.active ? "staff_user_enabled" : "staff_user_disabled", { username: user.username });
+    await writeDb(db);
+    return json(res, 200, {
+      user: {
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        role: user.role,
+        active: user.active,
+        updatedAt: user.updatedAt,
+      },
+    });
+  }
+
+  if (route === "/api/admin/settings/staff-users/delete" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const index = (db.settings?.staffUsers || []).findIndex((item) => item.id === payload.userId);
+    if (index < 0) return json(res, 404, { error: "Staff user not found" });
+    const [user] = db.settings.staffUsers.splice(index, 1);
+    log(db, "admin", "staff_user_deleted", { username: user.username });
+    await writeDb(db);
+    return json(res, 200, { ok: true, userId: user.id });
+  }
+
+  if (route === "/api/admin/ocr/test" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const batchId = uid("ocrt_");
+    const savedDocs = {};
+    const invalidDocs = [];
+    try {
+      for (const [docType, dataUrl] of Object.entries(payload.documents || {})) {
+        if (!dataUrl) continue;
+        const savedUrl = saveDataUrl(dataUrl, batchId, docType);
+        if (!savedUrl) invalidDocs.push(docType);
+        else savedDocs[docType] = savedUrl;
+      }
+      if (invalidDocs.length) {
+        return json(res, 400, {
+          error: "One or more uploaded files are not valid JPG or PNG images",
+          details: invalidDocs,
+        });
+      }
+      const submittedDocTypes = Object.keys(savedDocs);
+      if (!submittedDocTypes.length) return json(res, 400, { error: "Upload at least one JPG or PNG image" });
+      const ocr = await localOcrFirstPass(savedDocs);
+      return json(res, 200, {
+        provider: ocr.provider,
+        engine: ocr.engine,
+        confidence: ocr.confidence,
+        extracted: ocr.extracted,
+        rawText: ocr.rawText,
+        errors: ocr.errors,
+        notes: ocr.notes,
+        validation: validateOcrResult(ocr, submittedDocTypes),
+      });
+    } finally {
+      Object.values(savedDocs).forEach(deleteUploadUrl);
+    }
+  }
+
+  if (route === "/api/admin/settings/brands" && method === "GET") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    return json(res, 200, { brands: publicBrands(db) });
+  }
+
+  if (route === "/api/admin/settings/brands/save" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const name = String(payload.name || "").trim();
+    if (!name) return json(res, 400, { error: "Brand name is required" });
+    const existing = (db.settings.brands || []).find((item) => item.id === payload.id || item.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      existing.name = name;
+      existing.updatedAt = nowIso();
+      log(db, "admin", "brand_updated", { brandId: existing.id, name });
+    } else {
+      db.settings.brands.push({ id: uid("br_"), name, updatedAt: nowIso() });
+      log(db, "admin", "brand_created", { name });
+    }
+    await writeDb(db);
+    return json(res, 200, { brands: publicBrands(db) });
+  }
+
+  if (route === "/api/admin/settings/brands/delete" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    if ((db.settings.models || []).some((item) => item.brandId === payload.id)) {
+      return json(res, 409, { error: "Delete linked models before deleting this brand" });
+    }
+    const index = (db.settings.brands || []).findIndex((item) => item.id === payload.id);
+    if (index < 0) return json(res, 404, { error: "Brand not found" });
+    const [brand] = db.settings.brands.splice(index, 1);
+    log(db, "admin", "brand_deleted", { brandId: brand.id, name: brand.name });
+    await writeDb(db);
+    return json(res, 200, { ok: true });
+  }
+
+  if (route === "/api/admin/settings/models" && method === "GET") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    return json(res, 200, { brands: publicBrands(db), models: publicModels(db) });
+  }
+
+  if (route === "/api/admin/settings/models/save" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const brandId = String(payload.brandId || "");
+    const name = String(payload.name || "").trim();
+    const manualFileDataUrl = String(payload.manualFileDataUrl || "");
+    if (!brandId) return json(res, 400, { error: "Brand is required" });
+    if (!name) return json(res, 400, { error: "Model name is required" });
+    const brandExists = (db.settings.brands || []).some((item) => item.id === brandId);
+    if (!brandExists) return json(res, 400, { error: "Selected brand is invalid" });
+    const existing = (db.settings.models || []).find((item) =>
+      item.id === payload.id || (item.brandId === brandId && item.name.toLowerCase() === name.toLowerCase()));
+    if (existing) {
+      existing.brandId = brandId;
+      existing.name = name;
+      if (manualFileDataUrl) {
+        deleteUploadUrl(existing.manualUrl);
+        existing.manualUrl = saveManualPdfDataUrl(manualFileDataUrl, existing.id);
+      }
+      existing.updatedAt = nowIso();
+      log(db, "admin", "model_updated", { modelId: existing.id, name });
+    } else {
+      const id = uid("mdl_");
+      db.settings.models.push({
+        id,
+        brandId,
+        name,
+        manualUrl: saveManualPdfDataUrl(manualFileDataUrl, id),
+        updatedAt: nowIso(),
+      });
+      log(db, "admin", "model_created", { brandId, name });
+    }
+    await writeDb(db);
+    return json(res, 200, { brands: publicBrands(db), models: publicModels(db) });
+  }
+
+  if (route === "/api/admin/settings/models/delete" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const index = (db.settings.models || []).findIndex((item) => item.id === payload.id);
+    if (index < 0) return json(res, 404, { error: "Model not found" });
+    const [model] = db.settings.models.splice(index, 1);
+    deleteUploadUrl(model.manualUrl);
+    log(db, "admin", "model_deleted", { modelId: model.id, name: model.name });
+    await writeDb(db);
+    return json(res, 200, { ok: true });
+  }
+
   if (route === "/api/admin/cars" && method === "GET") {
-    if (!requireStaff(req, res, ["admin", "auditor", "pdi"])) return;
+    if (!requireStaff(req, res, db, ["admin", "auditor", "pdi"])) return;
     return json(res, 200, db.cars);
   }
 
-  if (route === "/api/admin/cars/import" && method === "POST") {
-    if (!requireStaff(req, res, ["admin"])) return;
-    const payload = await readJson(req);
-    const cars = parseCars(payload.content).map((car) => ({
-      id: car.id || uid("car_"),
-      vin: normalizeVin(car.vin || car.VIN || car.chassis || car.chassisNumber),
-      engineNumber: normalizeVin(car.engineNumber || car.engine || car.motor || ""),
-      brand: car.brand || car.make || "",
-      model: car.model || "",
-      year: car.year || "",
-      color: car.color || "",
-      warrantyMonths: Number(car.warrantyMonths || car.warranty || 36),
-      manualUrl: car.manualUrl || "",
-      branch: car.branch || "",
-      status: "not_activated",
-      createdAt: nowIso(),
-    })).filter((car) => car.vin);
+  if (route === "/api/admin/cars/template.xlsx" && method === "GET") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const buffer = await buildCarsTemplateWorkbook(db);
+    res.writeHead(200, {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": 'attachment; filename="cars-template.xlsx"',
+    });
+    return res.end(Buffer.from(buffer));
+  }
 
-    for (const car of cars) {
-      const index = db.cars.findIndex((existing) => existing.vin === car.vin);
-      if (index >= 0) db.cars[index] = { ...db.cars[index], ...car };
-      else db.cars.push(car);
+  if (route === "/api/admin/cars/import" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const rawCars = Array.isArray(payload.rows) ? payload.rows
+      : payload.fileBase64 ? parseCarsWorkbook(payload.fileBase64)
+      : parseCars(payload.content);
+    const cars = rawCars.map(toCarRecord).filter(hasCarContent);
+    if (!cars.length) return json(res, 400, { error: "No valid rows found in the import file" });
+    try {
+      validateCarsOrThrow(db, cars);
+    } catch (error) {
+      return json(res, 400, {
+        error: "Car import validation failed",
+        details: error.validationErrors || [error.message],
+      });
     }
+    upsertCars(db, cars);
     log(db, "admin", "cars_imported", { count: cars.length });
-    writeDb(db);
+    await writeDb(db);
     return json(res, 200, { imported: cars.length, cars: db.cars });
   }
 
+  if (route === "/api/admin/cars/save" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const car = toCarRecord(payload);
+    if (!car.vin) return json(res, 400, { error: "VIN is required" });
+    const validationErrors = validateCarRecord(db, car, "car");
+    if (validationErrors.length) {
+      return json(res, 400, {
+        error: "Car validation failed",
+        details: validationErrors,
+      });
+    }
+    upsertCars(db, [car]);
+    log(db, "admin", "car_saved", { vin: car.vin });
+    await writeDb(db);
+    return json(res, 200, { car, cars: db.cars });
+  }
+
   if (route === "/api/admin/qr/generate" && method === "POST") {
-    if (!requireStaff(req, res, ["admin"])) return;
+    if (!requireStaff(req, res, db, ["admin"])) return;
     const payload = await readJson(req);
     const count = Math.min(Math.max(Number(payload.count || 1), 1), 100);
     const generated = await Promise.all(Array.from({ length: count }, async () => {
@@ -289,17 +1686,17 @@ async function handleApi(req, res, url) {
     }));
     db.qrTokens.unshift(...generated);
     log(db, "admin", "qr_generated", { count });
-    writeDb(db);
+    await writeDb(db);
     return json(res, 200, generated);
   }
 
   if (route === "/api/admin/qr" && method === "GET") {
-    if (!requireStaff(req, res, ["admin", "pdi"])) return;
+    if (!requireStaff(req, res, db, ["admin", "pdi"])) return;
     return json(res, 200, db.qrTokens);
   }
 
   if (route === "/api/admin/qr/rebase" && method === "POST") {
-    if (!requireStaff(req, res, ["admin"])) return;
+    if (!requireStaff(req, res, db, ["admin"])) return;
     const payload = await readJson(req);
     const baseUrl = String(payload.publicBaseUrl || PUBLIC_BASE_URL).replace(/\/+$/, "");
     for (const qr of db.qrTokens) {
@@ -309,24 +1706,24 @@ async function handleApi(req, res, url) {
     }
     db.settings.publicBaseUrl = baseUrl;
     log(db, "admin", "qr_rebased", { count: db.qrTokens.length, baseUrl });
-    writeDb(db);
+    await writeDb(db);
     return json(res, 200, { updated: db.qrTokens.length, publicBaseUrl: baseUrl });
   }
 
   if (route === "/api/admin/activations" && method === "GET") {
-    if (!requireStaff(req, res, ["admin", "auditor"])) return;
+    if (!requireStaff(req, res, db, ["admin", "auditor"])) return;
     return json(res, 200, db.activations);
   }
 
   if (route === "/api/admin/audit-log" && method === "GET") {
-    if (!requireStaff(req, res, ["admin"])) return;
+    if (!requireStaff(req, res, db, ["admin"])) return;
     return json(res, 200, db.auditLog);
   }
 
   if (route === "/api/admin/export/cars.csv" && method === "GET") {
-    if (!requireStaff(req, res, ["admin"])) return;
+    if (!requireStaff(req, res, db, ["admin"])) return;
     return csv(res, "cars.csv", [
-      ["VIN", "Engine", "Brand", "Model", "Year", "Color", "WarrantyMonths", "Branch", "Status"],
+      ["VIN", "Engine", "Brand", "Model", "Year", "Color", "WarrantyMonths", "Status"],
       ...db.cars.map((car) => [
         car.vin,
         car.engineNumber,
@@ -335,14 +1732,13 @@ async function handleApi(req, res, url) {
         car.year,
         car.color,
         car.warrantyMonths,
-        car.branch,
         car.status,
       ]),
     ]);
   }
 
   if (route === "/api/admin/export/activations.csv" && method === "GET") {
-    if (!requireStaff(req, res, ["admin"])) return;
+    if (!requireStaff(req, res, db, ["admin"])) return;
     return csv(res, "activations.csv", [
       ["ActivationID", "VIN", "CustomerName", "Phone", "Status", "WhatsAppVerified", "CreatedAt", "ApprovedAt"],
       ...db.activations.map((activation) => [
@@ -359,7 +1755,7 @@ async function handleApi(req, res, url) {
   }
 
   if (route === "/api/pdi/link" && method === "POST") {
-    if (!requireStaff(req, res, ["pdi", "admin"])) return;
+    if (!requireStaff(req, res, db, ["pdi", "admin"])) return;
     const payload = await readJson(req);
     const token = String(payload.token || "").trim();
     const vin = normalizeVin(payload.vin);
@@ -381,7 +1777,7 @@ async function handleApi(req, res, url) {
     qr.linkedBy = payload.pdiUser || "pdi_user";
     car.status = "linked_to_qr";
     log(db, qr.linkedBy, "pdi_linked_qr_to_vin", { token, vin });
-    writeDb(db);
+    await writeDb(db);
     return json(res, 200, { qr, car });
   }
 
@@ -427,7 +1823,7 @@ async function handleApi(req, res, url) {
         email: payload.customer?.email || "",
       },
       documents: savedDocs,
-      ocr: localOcrFirstPass(savedDocs),
+      ocr: await localOcrFirstPass(savedDocs),
       whatsapp: {
         token: whatsappToken,
         verified: false,
@@ -440,7 +1836,7 @@ async function handleApi(req, res, url) {
     db.activations.unshift(activation);
     car.status = "pending_customer_activation";
     log(db, "customer", "activation_created", { activationId, vin });
-    writeDb(db);
+    await writeDb(db);
     const whatsappText = encodeURIComponent(whatsappToken);
     return json(res, 201, {
       activation,
@@ -450,13 +1846,18 @@ async function handleApi(req, res, url) {
 
   if (route === "/api/whatsapp/webhook" && method === "GET") {
     const mode = url.searchParams.get("hub.mode");
+    const token = url.searchParams.get("hub.verify_token");
     const challenge = url.searchParams.get("hub.challenge");
-    if (mode === "subscribe" && challenge) return text(res, 200, challenge);
+    if (mode === "subscribe" && challenge && token === WHATSAPP_VERIFY_TOKEN) return text(res, 200, challenge);
+    if (mode === "subscribe") return text(res, 403, "Invalid verify token");
     return text(res, 200, "WhatsApp webhook ready");
   }
 
   if (route === "/api/whatsapp/webhook" && method === "POST") {
-    const payload = await readJson(req);
+    const { body, payload } = await readJsonWithRawBody(req);
+    if (!validWhatsAppSignature(body, req.headers["x-hub-signature-256"])) {
+      return json(res, 401, { error: "Invalid WhatsApp signature" });
+    }
     const messages = [];
     if (payload.from && payload.text) messages.push({ from: payload.from, text: payload.text });
     const entry = payload.entry || [];
@@ -488,12 +1889,12 @@ async function handleApi(req, res, url) {
         from: activation.whatsapp.verifiedPhone,
       });
     }
-    writeDb(db);
+    await writeDb(db);
     return json(res, 200, { received: messages.length, verified });
   }
 
   if (route === "/api/auditor/decision" && method === "POST") {
-    if (!requireStaff(req, res, ["auditor", "admin"])) return;
+    if (!requireStaff(req, res, db, ["auditor", "admin"])) return;
     const payload = await readJson(req);
     const activation = db.activations.find((item) => item.id === payload.activationId);
     if (!activation) return json(res, 404, { error: "Activation not found" });
@@ -512,7 +1913,7 @@ async function handleApi(req, res, url) {
       if (qr && decision === "approved") qr.status = "activated";
     }
     log(db, activation.auditor.by, `activation_${decision}`, { activationId: activation.id, vin: activation.vin });
-    writeDb(db);
+    await writeDb(db);
     return json(res, 200, activation);
   }
 
@@ -521,22 +1922,7 @@ async function handleApi(req, res, url) {
     const activation = db.activations.find((item) => item.id === id);
     if (!activation || activation.status !== "approved") return text(res, 404, "Approved activation not found");
     const car = db.cars.find((item) => item.vin === activation.vin) || {};
-    const body = `Warranty Certificate
-
-Activation ID: ${activation.id}
-Customer: ${activation.customer.name}
-Phone: ${activation.customer.phone}
-VIN: ${activation.vin}
-Vehicle: ${car.brand || ""} ${car.model || ""} ${car.year || ""}
-Color: ${car.color || ""}
-Approved: ${activation.auditor?.decidedAt || ""}
-Warranty Months: ${car.warrantyMonths || 36}
-`;
-    res.writeHead(200, {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Content-Disposition": `attachment; filename="${activation.id}-warranty.txt"`,
-    });
-    return res.end(body);
+    return writeCertificatePdf(res, activation, car);
   }
 
   if (route === "/api/customer/status" && method === "GET") {
@@ -556,7 +1942,7 @@ Warranty Months: ${car.warrantyMonths || 36}
         year: car.year || "",
         color: car.color || "",
         warrantyMonths: car.warrantyMonths || 36,
-        manualUrl: car.manualUrl || "",
+        manualUrl: resolveModelManualUrl(db, car),
       },
       certificateUrl: activation.status === "approved" ? `/api/customer/certificate?id=${encodeURIComponent(activation.id)}` : "",
       auditorNotes: activation.status === "rejected" ? activation.auditor?.notes || "" : "",
@@ -569,7 +1955,7 @@ Warranty Months: ${car.warrantyMonths || 36}
 
 function serveStatic(req, res, url) {
   let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
-  if (["/admin", "/auditor", "/qr", "/pdi", "/activate", "/status"].includes(filePath)) filePath = "/index.html";
+  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/ocr-test", "/admin/security", "/admin/reports", "/auditor", "/qr", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
   if (filePath.startsWith("/uploads/")) {
     const uploadPath = path.normalize(path.join(ROOT, filePath));
     if (!uploadPath.startsWith(UPLOAD_DIR)) return text(res, 403, "Forbidden");
@@ -584,20 +1970,31 @@ function serveStatic(req, res, url) {
   fs.createReadStream(fullPath).pipe(res);
 }
 
-ensureStore();
+async function start() {
+  await ensureStore();
 
-const server = http.createServer(async (req, res) => {
-  try {
-    const url = new URL(req.url, PUBLIC_BASE_URL);
-    if (url.pathname.startsWith("/api/")) return await handleApi(req, res, url);
-    return serveStatic(req, res, url);
-  } catch (error) {
-    console.error(error);
-    return json(res, 500, { error: error.message || "Server error" });
-  }
-});
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, PUBLIC_BASE_URL);
+      if (url.pathname.startsWith("/api/")) {
+        if (!enforceRateLimit(req, res, url.pathname)) return;
+        return await handleApi(req, res, url);
+      }
+      return serveStatic(req, res, url);
+    } catch (error) {
+      console.error(error);
+      return json(res, 500, { error: error.message || "Server error" });
+    }
+  });
 
-server.listen(PORT, HOST, () => {
-  console.log(`Warranty Activation Manager running at http://${HOST}:${PORT}`);
-  console.log(`Public base URL: ${PUBLIC_BASE_URL}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`Warranty Activation Manager running at http://${HOST}:${PORT}`);
+    console.log(`Public base URL: ${PUBLIC_BASE_URL}`);
+    console.log(`Storage: ${pgPool ? "PostgreSQL" : "JSON file"}`);
+  });
+}
+
+start().catch((error) => {
+  console.error(error);
+  process.exit(1);
 });

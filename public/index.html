@@ -9,13 +9,12 @@
   <body>
     <header class="topbar">
       <a class="brand" href="/">WAM</a>
-      <nav>
-        <a href="/admin">Admin</a>
-        <a href="/qr">QR</a>
-        <a href="/pdi">PDI</a>
+      <nav id="primary-nav">
         <a href="/activate">Customer</a>
-        <a href="/auditor">Auditor</a>
+        <a href="/status">Status</a>
+        <a href="/login">Staff login</a>
       </nav>
+      <div class="actions" id="auth-slot"></div>
     </header>
 
     <main id="app"></main>
@@ -31,50 +30,94 @@
           </p>
           <div class="actions">
             <a class="button primary" href="/activate">Start customer flow</a>
-            <a class="button" href="/admin">Open admin</a>
+            <a class="button" href="/login">Staff login</a>
           </div>
         </div>
       </section>
     </template>
 
     <template id="admin-view">
+      <section class="admin-shell">
+        <aside class="admin-sidebar">
+          <div class="admin-sidebar-head">
+            <p class="eyebrow">Admin role</p>
+            <h1>System Control</h1>
+            <p>Manage master data, staff security, reports, and role workspaces.</p>
+          </div>
+          <nav class="admin-sidebar-nav">
+            <a href="/admin">Overview</a>
+            <a href="/admin/import">Import Cars Data</a>
+            <a href="/admin/brands">Brands</a>
+            <a href="/admin/models">Models</a>
+            <a href="/admin/ocr-test">OCR Test</a>
+            <a href="/admin/security">Security Users</a>
+            <a href="/admin/reports">Reports</a>
+            <a href="/qr">QR Generator</a>
+            <a href="/auditor">Auditor</a>
+            <a href="/pdi">PDI</a>
+          </nav>
+          <div class="admin-sidebar-note">
+            <p class="hint">Admin has full visibility across cars, activations, QR linking, and staff access.</p>
+          </div>
+        </aside>
+        <div class="admin-content">
+          <section class="page-head admin-head" id="admin-head"></section>
+          <section id="admin-page-content"></section>
+        </div>
+      </section>
+    </template>
+
+    <template id="car-modal-template">
+      <div class="modal-backdrop" id="car-modal">
+        <div class="modal-card">
+          <div class="section-title">
+            <div>
+              <h2>Manual Car Data</h2>
+              <p class="hint">Create or update one car record manually.</p>
+            </div>
+            <button class="button" id="close-car-modal" type="button">Close</button>
+          </div>
+          <div class="form-grid two-up">
+            <input id="manual-car-vin" placeholder="VIN / chassis" />
+            <input id="manual-car-engine" placeholder="Engine number" />
+            <select id="manual-car-brand"></select>
+            <select id="manual-car-model"></select>
+            <input id="manual-car-year" placeholder="Year" />
+            <input id="manual-car-color" placeholder="Color" />
+            <input id="manual-car-warranty" type="number" min="1" placeholder="Warranty months" />
+          </div>
+          <div class="actions wrap">
+            <button class="button primary" id="save-manual-car" type="button">Save car</button>
+          </div>
+          <div id="manual-car-result"></div>
+        </div>
+      </div>
+    </template>
+
+    <template id="login-view">
       <section class="page-head">
-        <h1>Admin</h1>
-        <p>Upload car master data, monitor activations, and export operational data.</p>
+        <h1>Staff Sign In</h1>
+        <p id="login-subtitle">Sign in to continue.</p>
       </section>
-      <section class="grid two">
-        <div class="panel">
-          <h2>Import Car Data</h2>
-          <p class="hint">CSV headers: vin, engineNumber, brand, model, year, color, warrantyMonths, manualUrl, branch</p>
-          <textarea id="cars-csv" rows="8">vin,engineNumber,brand,model,year,color,warrantyMonths,manualUrl,branch
-TESTVIN001,ENG001,Chery,Tiggo 7,2026,White,36,/manuals/tiggo7.pdf,Cairo
-TESTVIN002,ENG002,Chery,Arrizo 5,2026,Silver,36,/manuals/arrizo5.pdf,Giza</textarea>
-          <div class="actions">
-            <button class="button primary" id="import-cars">Import cars</button>
-          </div>
+      <section class="panel narrow">
+        <div class="role-picker" id="login-role-picker">
+          <button class="role-option" type="button" data-role="admin">
+            <strong>Admin</strong>
+            <span>Cars, QR, staff, exports</span>
+          </button>
+          <button class="role-option" type="button" data-role="auditor">
+            <strong>Auditor</strong>
+            <span>Review and decide activations</span>
+          </button>
+          <button class="role-option" type="button" data-role="pdi">
+            <strong>PDI</strong>
+            <span>Link QR codes to VINs</span>
+          </button>
         </div>
-        <div class="panel">
-          <h2>Webhook Simulator</h2>
-          <p class="hint">Use this to simulate the free WhatsApp inbound token while testing without Meta setup.</p>
-          <input id="sim-from" placeholder="Customer WhatsApp number, e.g. 201001234567" />
-          <input id="sim-text" placeholder="VERIFY WARRANTY 123456" />
-          <button class="button primary" id="simulate-whatsapp">Simulate inbound WhatsApp</button>
-        </div>
-      </section>
-      <section class="panel">
-        <div class="section-title">
-          <h2>Cars</h2>
-          <div class="actions">
-            <a class="button" id="export-cars" href="/api/admin/export/cars.csv">Export cars</a>
-            <a class="button" id="export-activations" href="/api/admin/export/activations.csv">Export activations</a>
-            <button class="button" id="refresh-admin">Refresh</button>
-          </div>
-        </div>
-        <div id="cars-table" class="table"></div>
-      </section>
-      <section class="panel">
-        <h2>Activation Requests</h2>
-        <div id="activations-table" class="table"></div>
+        <input id="login-username" placeholder="username" autocomplete="username" />
+        <input id="login-password" type="password" placeholder="password" autocomplete="current-password" />
+        <button class="button primary" id="login-submit">Sign in</button>
+        <div id="login-error"></div>
       </section>
     </template>
 

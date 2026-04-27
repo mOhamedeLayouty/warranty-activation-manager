@@ -1,0 +1,16 @@
+[Unit]
+Description=Warranty Activation Manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/nexa/wam-app
+EnvironmentFile=/home/nexa/wam-app/.env
+ExecStart=/usr/bin/node /home/nexa/wam-app/server.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

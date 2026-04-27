@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 3840 2160">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="3840" y2="2160" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".55" stop-color="#f7f2ff"/>
+      <stop offset="1" stop-color="#fff7ea"/>
+    </linearGradient>
+    <linearGradient id="purple" x1="430" y1="430" x2="1360" y2="1580" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b879ff"/>
+      <stop offset=".48" stop-color="#7440ea"/>
+      <stop offset="1" stop-color="#27138d"/>
+    </linearGradient>
+    <linearGradient id="cyanLeft" x1="110" y1="1360" x2="720" y2="920" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#52f3ec"/>
+      <stop offset=".5" stop-color="#2389f5"/>
+      <stop offset="1" stop-color="#1e148c"/>
+    </linearGradient>
+    <linearGradient id="cyanRight" x1="1530" y1="460" x2="1330" y2="1240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5bf6dc"/>
+      <stop offset=".5" stop-color="#2ba7f8"/>
+      <stop offset="1" stop-color="#3820a9"/>
+    </linearGradient>
+    <filter id="softShadow" x="-10%" y="-15%" width="125%" height="135%">
+      <feDropShadow dx="0" dy="28" stdDeviation="42" flood-color="#2f126d" flood-opacity=".18"/>
+    </filter>
+  </defs>
+
+  <rect width="3840" height="2160" fill="#f7f5fb"/>
+  <rect x="0" y="0" width="990" height="790" fill="#b477ff"/>
+  <rect x="2860" y="270" width="840" height="510" fill="#ff9f00"/>
+  <rect x="0" y="1765" width="3840" height="395" fill="#f1f2f4"/>
+
+  <g transform="translate(0 95) scale(.92)" filter="url(#softShadow)">
+    <path d="M6 760C37 602 128 352 214 329c76-20 130 84 188 197-90 54-167 108-219 162C116 759 50 796 19 788 8 785 3 776 6 760z" fill="url(#cyanLeft)"/>
+    <path d="M653 468c-7-133 82-295 238-329 53-12 105 0 120 33 20 42-12 109-54 202-48 107-59 229-129 267-36 20-80 4-110-31-37-43-59-87-65-142z" fill="url(#cyanRight)"/>
+    <path d="M100 323c33-112 82-176 145-185 102-15 156 95 224 226l86 165c56 107 101 147 171 140 44-4 78-25 102-58-4 62-31 119-79 154-62 45-165 54-238-22-42-44-83-120-127-204-54-103-110-211-170-206-41 3-76 57-108 164-18 60-52 184-96 268-7-101 32-299 90-442z" fill="url(#purple)"/>
+  </g>
+
+  <text x="1280" y="705"
+        font-family="Ubuntu, Arial, Helvetica, sans-serif"
+        font-size="480"
+        font-weight="700"
+        fill="#b477ff"
+        stroke="#6d34d9"
+        stroke-width="3"
+        opacity=".72">Nexa</text>
+</svg>

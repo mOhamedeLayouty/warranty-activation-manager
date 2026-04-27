@@ -1,0 +1,6 @@
+[Unit]
+Description=Warranty Activation Manager backup
+
+[Service]
+Type=oneshot
+ExecStart=/home/nexa/wam-app/scripts/backup-wam.sh
