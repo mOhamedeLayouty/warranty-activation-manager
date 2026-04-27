@@ -1539,6 +1539,32 @@ async function handleApi(req, res, url) {
     });
   }
 
+  if (route === "/api/admin/settings/staff-users/update" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const user = (db.settings?.staffUsers || []).find((item) => item.id === payload.userId);
+    if (!user) return json(res, 404, { error: "Staff user not found" });
+    const displayName = String(payload.displayName || "").trim();
+    const role = String(payload.role || "");
+    if (!displayName) return json(res, 400, { error: "Display name is required" });
+    if (!STAFF_ROLE_LABELS[role]) return json(res, 400, { error: "Unknown role" });
+    user.displayName = displayName;
+    if (user.role !== role) {
+      user.role = role;
+      user.sessionVersion = Number(user.sessionVersion || 1) + 1;
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, "active")) {
+      user.active = Boolean(payload.active);
+      user.sessionVersion = Number(user.sessionVersion || 1) + 1;
+    }
+    user.updatedAt = nowIso();
+    log(db, "admin", "staff_user_updated", { username: user.username, role: user.role, active: user.active });
+    await writeDb(db);
+    return json(res, 200, {
+      user: publicStaffUsers(db).find((item) => item.id === user.id),
+    });
+  }
+
   if (route === "/api/admin/settings/staff-users/reset-password" && method === "POST") {
     if (!requireStaff(req, res, db, ["admin"])) return;
     const payload = await readJson(req);

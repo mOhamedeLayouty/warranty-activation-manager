@@ -468,6 +468,10 @@ main.admin #admin-page-content {
   box-shadow: 0 26px 80px rgba(23, 21, 43, 0.22);
 }
 
+.security-modal-card {
+  width: min(940px, 100%);
+}
+
 .role-picker {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -725,30 +729,51 @@ video {
   align-items: start;
 }
 
-.security-editor-card,
-.security-editor-empty,
-.security-user-form {
+.security-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
   margin-top: 16px;
+}
+
+.security-card {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-height: 170px;
   padding: 16px;
+  text-align: left;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
 }
 
-.security-editor-card {
-  background: #fbfdff;
+.security-card:hover {
+  transform: translateY(-1px);
+  border-color: #c9d4e1;
+  box-shadow: 0 10px 26px rgba(23, 32, 42, 0.08);
 }
 
-.security-editor-empty {
-  background: #fafcff;
+.security-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.security-editor-meta {
-  margin-bottom: 14px;
+.security-card h3 {
+  margin: 0 0 4px;
 }
 
-.security-user-form {
-  background: #fafcff;
+.security-card .hint {
+  margin: 0;
+}
+
+.danger-chip {
+  color: var(--danger);
+  background: #fde8e8;
 }
 
 .permission-grid {

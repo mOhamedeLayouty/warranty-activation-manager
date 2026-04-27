@@ -7,7 +7,8 @@ const state = {
   cameraStream: null,
   session: null,
   staffRoleData: null,
-  rolePermissionEditor: null,
+  staffUsersData: null,
+  securityModal: null,
 };
 
 const ROLE_LABELS = {
@@ -194,6 +195,64 @@ function canAccessAdminSection(sectionKey) {
 
 function canEditCatalog() {
   return hasPermission("catalog.edit");
+}
+
+function closeSecurityModal() {
+  document.querySelector("#security-modal")?.remove();
+  state.securityModal = null;
+}
+
+function openSecurityModal(html) {
+  closeSecurityModal();
+  document.body.insertAdjacentHTML("beforeend", `
+    <div class="modal-backdrop security-modal" id="security-modal">
+      <div class="modal-card security-modal-card">
+        ${html}
+      </div>
+    </div>
+  `);
+  const overlay = document.querySelector("#security-modal");
+  overlay.addEventListener("click", (event) => {
+    if (event.target.id === "security-modal") closeSecurityModal();
+  });
+  overlay.querySelector("[data-close-security-modal]")?.addEventListener("click", closeSecurityModal);
+}
+
+function securityRoleCard(role) {
+  return `
+    <button class="security-card" type="button" data-role="${role.role}">
+      <div class="security-card-head">
+        <div>
+          <h3>${role.label}</h3>
+          <p class="hint">${role.role}</p>
+        </div>
+        <span class="chip">${role.permissions.length} permissions</span>
+      </div>
+      <div class="chip-list">
+        ${role.permissions.slice(0, 3).map((permission) => `<span class="chip">${PERMISSION_LABELS[permission] || permission}</span>`).join("")}
+        ${role.permissions.length > 3 ? `<span class="chip">+${role.permissions.length - 3}</span>` : ""}
+      </div>
+      <p class="hint">${role.hasKey ? "Key set" : "Key missing"} • updated ${role.updatedAt ? new Date(role.updatedAt).toLocaleString() : "-"}</p>
+    </button>
+  `;
+}
+
+function securityUserCard(user) {
+  return `
+    <button class="security-card" type="button" data-user-id="${user.id}">
+      <div class="security-card-head">
+        <div>
+          <h3>${user.displayName || user.username}</h3>
+          <p class="hint">${user.username}</p>
+        </div>
+        <span class="chip ${user.active ? "" : "danger-chip"}">${user.active ? "active" : "disabled"}</span>
+      </div>
+      <div class="chip-list">
+        <span class="chip">${user.roleLabel || user.role}</span>
+      </div>
+      <p class="hint">Click to view and edit</p>
+    </button>
+  `;
 }
 
 async function ensureStaff(role) {
@@ -545,46 +604,30 @@ async function renderAdminSection(sectionKey) {
           <div class="section-title">
             <div>
               <h2>Security Roles</h2>
-              <p class="hint">Edit the permission set for each role and rotate the fallback key if needed.</p>
+              <p class="hint">Click a role card to open the permission popup.</p>
             </div>
             <button class="button" id="refresh-staff-roles">Refresh</button>
           </div>
-          <div id="staff-roles-table" class="table"></div>
-          <div id="role-permission-editor" class="security-editor-card"></div>
-          <div id="staff-role-result"></div>
+          <div id="staff-roles-grid" class="security-card-grid"></div>
         </div>
         <div class="panel">
           <div class="section-title">
             <div>
               <h2>Security Users</h2>
-              <p class="hint">Create, disable, reset, and manage staff accounts.</p>
+              <p class="hint">Click a user card to view or edit details.</p>
             </div>
-            <button class="button" id="refresh-staff-users">Refresh</button>
+            <div class="actions wrap">
+              <button class="button" id="refresh-staff-users">Refresh</button>
+              <button class="button primary" id="new-staff-user-button" type="button">+</button>
+            </div>
           </div>
-          <div class="security-user-form">
-            <div class="form-grid two-up">
-              <input id="new-staff-username" placeholder="username" />
-              <input id="new-staff-display-name" placeholder="display name" />
-              <select id="new-staff-role">
-                <option value="admin">Admin</option>
-                <option value="auditor">Auditor</option>
-                <option value="pdi">PDI</option>
-                <option value="sales">Logistics/Sales</option>
-              </select>
-              <input id="new-staff-password" placeholder="password optional" />
-            </div>
-            <div class="actions">
-              <button class="button primary" id="create-staff-user">Create staff user</button>
-            </div>
-            <div id="staff-user-result"></div>
-          </div>
-          <div id="staff-users-table" class="table"></div>
+          <div id="staff-users-grid" class="security-card-grid"></div>
         </div>
       </section>
     `;
     document.querySelector("#refresh-staff-roles").addEventListener("click", refreshStaffRoles);
     document.querySelector("#refresh-staff-users").addEventListener("click", refreshStaffUsers);
-    document.querySelector("#create-staff-user").addEventListener("click", createStaffUser);
+    document.querySelector("#new-staff-user-button").addEventListener("click", openCreateStaffUserModal);
     await Promise.all([refreshStaffRoles(), refreshStaffUsers()]);
     return;
   }
@@ -1010,92 +1053,64 @@ async function refreshAdminReports() {
 async function refreshStaffRoles() {
   const data = await api("/api/admin/settings/staff-roles");
   state.staffRoleData = data;
-  state.rolePermissionEditor ||= data.roles[0]?.role || null;
-  document.querySelector("#staff-roles-table").innerHTML = table(data.roles, [
-    { label: "Role", render: (r) => `${r.label}<br><small>${r.role}</small>` },
-    {
-      label: "Permissions",
-      render: (r) => `<div class="chip-list">${r.permissions.map((permission) => `<span class="chip">${PERMISSION_LABELS[permission] || permission}</span>`).join("")}</div>`,
-    },
-    { label: "Key", render: (r) => r.hasKey ? "<span class='ok'>set</span>" : "<span class='error'>missing</span>" },
-    { label: "Updated", key: "updatedAt" },
-    {
-      label: "Action",
-      render: (r) => `
-        <button class="button" onclick="openRolePermissions('${r.role}')">Edit permissions</button>
-        <button class="button danger" onclick="rotateStaffRole('${r.role}')">Rotate key</button>
-      `,
-    },
-  ]);
-  renderRolePermissionEditor();
+  const grid = document.querySelector("#staff-roles-grid");
+  if (!grid) return;
+  grid.innerHTML = data.roles.map((role) => securityRoleCard(role)).join("");
+  grid.querySelectorAll("[data-role]").forEach((cardEl) => {
+    cardEl.addEventListener("click", () => openRolePermissions(cardEl.dataset.role));
+  });
 }
 
-function renderRolePermissionEditor() {
-  const slot = document.querySelector("#role-permission-editor");
-  if (!slot) return;
-  const data = state.staffRoleData;
-  const role = state.rolePermissionEditor;
-  const current = data?.roles?.find((item) => item.role === role);
-  if (!current) {
-    slot.innerHTML = `
-      <div class="security-editor-empty">
-        <h3>Role permissions</h3>
-        <p class="hint">Select a role to edit its permissions.</p>
-      </div>
-    `;
-    return;
-  }
-  const permissions = data.permissions || [];
-  slot.innerHTML = `
+window.openRolePermissions = async function openRolePermissions(role) {
+  const data = state.staffRoleData || await api("/api/admin/settings/staff-roles");
+  state.staffRoleData = data;
+  const current = data.roles.find((item) => item.role === role);
+  if (!current) return;
+  state.securityModal = { kind: "role", role };
+  openSecurityModal(`
     <div class="section-title">
       <div>
-        <h3>${current.label}</h3>
+        <p class="eyebrow">Security role</p>
+        <h2>${current.label}</h2>
         <p class="hint">${current.role}</p>
       </div>
-      <button class="button" id="close-role-permissions">Clear</button>
+      <button class="button" data-close-security-modal>Close</button>
     </div>
-    <div class="chip-list security-editor-meta">
-      <span class="chip">${current.permissions.length} permissions</span>
+    <div class="chip-list security-modal-meta">
       <span class="chip">${current.hasKey ? "key set" : "key missing"}</span>
+      <span class="chip">${current.permissions.length} permissions</span>
+      <span class="chip">updated ${current.updatedAt ? new Date(current.updatedAt).toLocaleString() : "-"}</span>
     </div>
     <div class="permission-grid">
-      ${permissions.map((permission) => `
+      ${(data.permissions || []).map((permission) => `
         <label class="permission-item">
-          <input type="checkbox" data-permission="${permission.permission}" ${current.permissions.includes(permission.permission) ? "checked" : ""} />
+          <input type="checkbox" data-role-permission="${permission.permission}" ${current.permissions.includes(permission.permission) ? "checked" : ""} />
           <span>${permission.label}</span>
         </label>
       `).join("")}
     </div>
     <div class="actions wrap">
+      <button class="button" id="rotate-role-key">Rotate key</button>
       <button class="button primary" id="save-role-permissions">Save permissions</button>
     </div>
-  `;
-  slot.querySelector("#close-role-permissions").addEventListener("click", () => {
-    state.rolePermissionEditor = null;
-    renderRolePermissionEditor();
+  `);
+  document.querySelector("#rotate-role-key").addEventListener("click", async () => {
+    closeSecurityModal();
+    await rotateStaffRole(role);
   });
-  slot.querySelector("#save-role-permissions").addEventListener("click", async () => {
-    const selected = [...slot.querySelectorAll("[data-permission]:checked")].map((input) => input.dataset.permission);
+  document.querySelector("#save-role-permissions").addEventListener("click", async () => {
+    const selected = [...document.querySelectorAll("[data-role-permission]:checked")].map((input) => input.dataset.rolePermission);
     try {
       await api("/api/admin/settings/staff-roles/permissions", {
         method: "POST",
-        body: JSON.stringify({
-          role,
-          permissions: selected,
-        }),
+        body: JSON.stringify({ role, permissions: selected }),
       });
-      state.rolePermissionEditor = role;
       await refreshStaffRoles();
-      document.querySelector("#staff-role-result").innerHTML = card("Permissions saved", `<p>${current.label} can now use the selected workspaces.</p>`);
+      openRolePermissions(role);
     } catch (error) {
-      document.querySelector("#staff-role-result").innerHTML = `<p class="error">${error.message}</p>`;
+      alert(error.message);
     }
   });
-}
-
-window.openRolePermissions = async function openRolePermissions(role) {
-  state.rolePermissionEditor = role;
-  renderRolePermissionEditor();
 };
 
 window.rotateStaffRole = async function rotateStaffRole(role) {
@@ -1105,12 +1120,9 @@ window.rotateStaffRole = async function rotateStaffRole(role) {
       method: "POST",
       body: JSON.stringify({ role }),
     });
-    document.querySelector("#staff-role-result").innerHTML = card("New staff key", `
-      <p><strong>${result.label}</strong></p>
-      <pre>${result.key}</pre>
-      <p class="hint">Save this key now. It will not be shown again after refresh.</p>
-    `);
     await refreshStaffRoles();
+    alert(`New key for ${result.label}:\n${result.key}`);
+    await openRolePermissions(role);
   } catch (error) {
     alert(error.message);
   }
@@ -1118,24 +1130,92 @@ window.rotateStaffRole = async function rotateStaffRole(role) {
 
 async function refreshStaffUsers() {
   const data = await api("/api/admin/settings/staff-users");
+  state.staffUsersData = data;
   const roleSelect = document.querySelector("#new-staff-role");
   if (roleSelect) {
     roleSelect.innerHTML = data.roles.map((role) => `<option value="${role}">${ROLE_LABELS[role] || role}</option>`).join("");
   }
-  document.querySelector("#staff-users-table").innerHTML = table(data.users, [
-    { label: "User", render: (u) => `${u.displayName || ""}<br><small>${u.username}</small>` },
-    { label: "Role", render: (u) => `${u.roleLabel || u.role}<br><small>${u.role}</small>` },
-    { label: "Status", render: (u) => u.active ? "<span class='ok'>active</span>" : "<span class='error'>disabled</span>" },
-    { label: "Updated", key: "updatedAt" },
-    {
-      label: "Action",
-      render: (u) => `
-        <button class="button" onclick="resetStaffPassword('${u.id}')">Reset password</button>
-        <button class="button danger" onclick="toggleStaffUser('${u.id}', ${u.active ? "false" : "true"})">${u.active ? "Disable" : "Enable"}</button>
-        <button class="button danger" onclick="deleteStaffUser('${u.id}')">Delete</button>
-      `,
-    },
-  ]);
+  const grid = document.querySelector("#staff-users-grid");
+  if (!grid) return;
+  grid.innerHTML = data.users.map((user) => securityUserCard(user)).join("");
+  grid.querySelectorAll("[data-user-id]").forEach((cardEl) => {
+    cardEl.addEventListener("click", () => openStaffUserModal(cardEl.dataset.userId));
+  });
+}
+
+function openCreateStaffUserModal() {
+  state.securityModal = { kind: "create" };
+  openSecurityModal(`
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Create staff user</p>
+        <h2>New staff account</h2>
+        <p class="hint">Create a named account with a role and password.</p>
+      </div>
+      <button class="button" data-close-security-modal>Close</button>
+    </div>
+    <div class="form-grid two-up">
+      <input id="new-staff-username" placeholder="username" />
+      <input id="new-staff-display-name" placeholder="display name" />
+      <select id="new-staff-role">
+        <option value="admin">Admin</option>
+        <option value="auditor">Auditor</option>
+        <option value="pdi">PDI</option>
+        <option value="sales">Logistics/Sales</option>
+      </select>
+      <input id="new-staff-password" placeholder="password optional" />
+    </div>
+    <div class="actions wrap">
+      <button class="button primary" id="create-staff-user" type="button">Create user</button>
+    </div>
+    <div id="staff-user-result"></div>
+  `);
+  document.querySelector("#create-staff-user").addEventListener("click", createStaffUser);
+}
+
+function openStaffUserModal(userId) {
+  const data = state.staffUsersData;
+  const user = data?.users?.find((item) => item.id === userId);
+  if (!user) return;
+  state.securityModal = { kind: "user", userId };
+  openSecurityModal(`
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Staff user</p>
+        <h2>${user.displayName || user.username}</h2>
+        <p class="hint">${user.username}</p>
+      </div>
+      <button class="button" data-close-security-modal>Close</button>
+    </div>
+    <div class="form-grid two-up">
+      <input id="edit-staff-username" value="${user.username}" disabled />
+      <input id="edit-staff-display-name" value="${user.displayName || ""}" />
+      <select id="edit-staff-role">
+        ${data.roles.map((role) => `<option value="${role}" ${role === user.role ? "selected" : ""}>${ROLE_LABELS[role] || role}</option>`).join("")}
+      </select>
+      <select id="edit-staff-active">
+        <option value="true" ${user.active ? "selected" : ""}>Active</option>
+        <option value="false" ${!user.active ? "selected" : ""}>Disabled</option>
+      </select>
+    </div>
+    <div class="actions wrap">
+      <button class="button" id="reset-staff-password">Reset password</button>
+      <button class="button danger" id="delete-staff-user">Delete user</button>
+      <button class="button primary" id="save-staff-user">Save changes</button>
+    </div>
+    <div id="staff-user-result"></div>
+  `);
+  document.querySelector("#save-staff-user").addEventListener("click", saveStaffUserEdit);
+  document.querySelector("#reset-staff-password").addEventListener("click", async () => {
+    await resetStaffPassword(userId);
+    closeSecurityModal();
+    openStaffUserModal(userId);
+  });
+  document.querySelector("#delete-staff-user").addEventListener("click", async () => {
+    if (!confirm("Delete this staff user?")) return;
+    await deleteStaffUser(userId);
+    closeSecurityModal();
+  });
 }
 
 async function createStaffUser() {
@@ -1154,12 +1234,31 @@ async function createStaffUser() {
       <pre>${result.password}</pre>
       <p class="hint">Save this password now. It will not be shown again.</p>
     `);
-    document.querySelector("#new-staff-username").value = "";
-    document.querySelector("#new-staff-display-name").value = "";
-    document.querySelector("#new-staff-password").value = "";
     await refreshStaffUsers();
   } catch (error) {
-    alert(error.message);
+    document.querySelector("#staff-user-result").innerHTML = `<p class="error">${error.message}</p>`;
+  }
+}
+
+async function saveStaffUserEdit() {
+  const userId = state.securityModal?.userId;
+  try {
+    const result = await api("/api/admin/settings/staff-users/update", {
+      method: "POST",
+      body: JSON.stringify({
+        userId,
+        displayName: document.querySelector("#edit-staff-display-name").value,
+        role: document.querySelector("#edit-staff-role").value,
+        active: document.querySelector("#edit-staff-active").value === "true",
+      }),
+    });
+    document.querySelector("#staff-user-result").innerHTML = card("User updated", `
+      <p><strong>${result.user.displayName || result.user.username}</strong> (${result.user.role})</p>
+      <p class="hint">Saved successfully.</p>
+    `);
+    await refreshStaffUsers();
+  } catch (error) {
+    document.querySelector("#staff-user-result").innerHTML = `<p class="error">${error.message}</p>`;
   }
 }
 
