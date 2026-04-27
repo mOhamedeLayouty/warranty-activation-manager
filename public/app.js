@@ -1499,9 +1499,10 @@ async function bulkUpdateQrStatus(status) {
 function qrCard(qr, options = {}) {
   const manage = Boolean(options.manage);
   const draft = Boolean(options.draft);
+  const preview = Boolean(options.preview);
   const selected = state.qrSelection?.includes(qr.token);
   return `
-    <article class="qr-card" data-qr-token="${qr.token}">
+    <article class="qr-card ${preview ? "qr-preview-card" : ""}" data-qr-token="${qr.token}">
       ${draft ? `<span class="chip">Draft</span>` : ""}
       ${manage ? `<label class="qr-select"><input type="checkbox" data-qr-select="${qr.token}" ${selected ? "checked" : ""}> Select</label>` : ""}
       ${qr.qrDataUrl ? `<img class="qr-image" src="${qr.qrDataUrl}" alt="QR code for ${qr.token}">` : `<div class="qr-box">QR<br>${qr.token.slice(-6)}</div>`}
@@ -1595,6 +1596,45 @@ async function refreshQrGenerate() {
   bindQrCardActions(grid);
 }
 
+function openQrPreviewWindow() {
+  const tokens = state.qrDraftTokens || [];
+  if (!tokens.length) {
+    alert("Generate a QR batch first.");
+    return;
+  }
+  const preview = window.open("", "_blank", "noopener,noreferrer,width=1200,height=900");
+  if (!preview) {
+    alert("Popup blocked. Allow popups to open the print preview.");
+    return;
+  }
+  preview.document.write(`
+    <!doctype html>
+    <html>
+      <head>
+        <title>QR Preview</title>
+        <link rel="stylesheet" href="/styles.css">
+        <style>
+          body { background: #fff; padding: 18px; }
+          .topbar, .admin-shell, .page-head, .panel, .button, .actions, nav, input, select { display: none !important; }
+          .qr-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+          .qr-card { padding: 0; border: 0; background: transparent; }
+          .qr-card > :not(.qr-image):not(.qr-box) { display: none !important; }
+          .qr-card .qr-image, .qr-card .qr-box { margin: 0; border: 0; padding: 0; background: transparent; }
+          .qr-box { font-size: 0; }
+        </style>
+      </head>
+      <body>
+        <section class="qr-grid">
+          ${tokens.map((qr) => qrCard(qr, { draft: true, preview: true })).join("")}
+        </section>
+      </body>
+    </html>
+  `);
+  preview.document.close();
+  preview.focus();
+  preview.print();
+}
+
 async function commitQrDrafts(tokens, options = {}) {
   const printAfter = Boolean(options.printAfter);
   const batch = Array.isArray(tokens) && tokens.length ? tokens : (state.qrDraftTokens || []).map((item) => item.token);
@@ -1653,6 +1693,7 @@ async function qrGenerateView() {
       <input id="qr-count" type="number" min="1" max="100" value="6" />
       <div class="actions wrap">
         <button class="button primary" id="generate-qr">Generate tokens</button>
+        <button class="button" id="preview-qr-batch">Print preview</button>
         <button class="button primary" id="commit-qr-batch">Print & save</button>
       </div>
     </section>
@@ -1667,6 +1708,7 @@ async function qrGenerateView() {
     state.qrDraftTokens = drafts;
     await refreshQrGenerate();
   });
+  document.querySelector("#preview-qr-batch").addEventListener("click", openQrPreviewWindow);
   document.querySelector("#commit-qr-batch").addEventListener("click", () => commitQrDrafts(null, { printAfter: true }));
   document.querySelector("#rebase-qr").addEventListener("click", async () => {
     const publicBaseUrl = state.config?.publicBaseUrl || "";
