@@ -14,6 +14,8 @@ const state = {
   qrSelection: [],
   sessionSyncTimer: null,
   adminSidebarOpen: false,
+  auditorActivations: [],
+  auditorModalActivation: null,
 };
 
 const ROLE_LABELS = {
@@ -412,6 +414,378 @@ function table(rows, columns) {
 
 function card(title, body) {
   return `<div class="card"><h3>${title}</h3>${body}</div>`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function escapeAttr(value) {
+  return escapeHtml(value).replace(/`/g, "&#96;");
+}
+
+function formDataToNestedObject(formData) {
+  const result = {};
+  for (const [key, value] of formData.entries()) {
+    if (!key.includes(".")) {
+      result[key] = value;
+      continue;
+    }
+    const [section, field] = key.split(".", 2);
+    result[section] = result[section] || {};
+    result[section][field] = value;
+  }
+  return result;
+}
+
+function auditorText(value, fallback = "—") {
+  const text = String(value ?? "").trim();
+  return text ? escapeHtml(text) : `<span class="hint">${fallback}</span>`;
+}
+
+function auditorInputValue(value) {
+  return escapeAttr(value ?? "");
+}
+
+function auditorFieldId(activationId, section, field) {
+  return `auditor-${activationId}-${section}-${field}`;
+}
+
+function renderAuditorFieldRow({ activationId, section, field, label, original, value, textarea = false, type = "text", placeholder = "" }) {
+  const inputId = auditorFieldId(activationId, section, field);
+  const inputHtml = textarea
+    ? `<textarea id="${inputId}" name="${section}.${field}" placeholder="${escapeAttr(placeholder)}" readonly>${escapeHtml(value)}</textarea>`
+    : `<input id="${inputId}" name="${section}.${field}" type="${type}" value="${auditorInputValue(value)}" placeholder="${escapeAttr(placeholder)}" readonly />`;
+  return `
+    <tr>
+      <td class="auditor-field-name">${escapeHtml(label)}</td>
+      <td class="auditor-field-original">${auditorText(original)}</td>
+      <td class="auditor-field-editable">
+        ${inputHtml}
+      </td>
+      <td class="auditor-field-action">
+        <button class="button" type="button" data-auditor-edit="${inputId}">Edit</button>
+      </td>
+    </tr>
+  `;
+}
+
+function auditorValue(review, activation, section, field) {
+  return review?.[section]?.[field] ?? activation?.[section]?.[field] ?? "";
+}
+
+function auditorOriginalValue(activation, section, field) {
+  return activation?.[section]?.[field] ?? "";
+}
+
+function auditorDocumentPreview(url, label) {
+  if (!url) {
+    return `
+      <div class="auditor-doc-card missing">
+        <span class="chip danger-chip">Missing</span>
+        <strong>${escapeHtml(label)}</strong>
+      </div>
+    `;
+  }
+  return `
+    <a class="auditor-doc-card" href="${escapeAttr(url)}" target="_blank" rel="noreferrer">
+      <img src="${escapeAttr(url)}" alt="${escapeAttr(label)}" />
+      <strong>${escapeHtml(label)}</strong>
+    </a>
+  `;
+}
+
+function closeAuditorModal() {
+  document.querySelector("#auditor-modal")?.remove();
+  state.auditorModalActivation = null;
+}
+
+function openAuditorModal(html) {
+  closeAuditorModal();
+  document.body.insertAdjacentHTML("beforeend", `
+    <div class="modal-backdrop auditor-modal" id="auditor-modal">
+      <div class="modal-card auditor-modal-card">
+        ${html}
+      </div>
+    </div>
+  `);
+  const overlay = document.querySelector("#auditor-modal");
+  overlay.addEventListener("click", (event) => {
+    if (event.target.id === "auditor-modal") closeAuditorModal();
+  });
+  overlay.querySelector("[data-close-auditor-modal]")?.addEventListener("click", closeAuditorModal);
+  overlay.querySelectorAll("[data-auditor-edit]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = overlay.querySelector(`#${CSS.escape(button.dataset.auditorEdit)}`);
+      if (!input) return;
+      input.readOnly = !input.readOnly;
+      input.classList.toggle("is-editable", !input.readOnly);
+      if (!input.readOnly) input.focus();
+      button.textContent = input.readOnly ? "Edit" : "Lock";
+    });
+  });
+}
+
+function openAuditorActivationModal(activationId) {
+  const activation = state.auditorActivations.find((item) => item.id === activationId);
+  if (!activation) return;
+  state.auditorModalActivation = activationId;
+  const review = activation.review || {};
+  const customer = review.customer || activation.customer || {};
+  const car = review.car || activation.car || {};
+  const ocr = review.ocr || activation.ocr || {};
+  const documents = activation.documents || {};
+  const summaryChips = [
+    activation.status ? `<span class="chip status">${escapeHtml(activation.status)}</span>` : "",
+    activation.whatsapp?.verified ? `<span class="chip ok-chip">WhatsApp verified</span>` : `<span class="chip">WhatsApp pending</span>`,
+    review?.editedAt ? `<span class="chip">Reviewed ${new Date(review.editedAt).toLocaleString()}</span>` : `<span class="chip">No review yet</span>`,
+  ].filter(Boolean).join("");
+  openAuditorModal(`
+    <div class="section-title">
+      <div>
+        <p class="eyebrow">Activation request</p>
+        <h2>${escapeHtml(activation.vin)}</h2>
+        <p class="hint">Compare the scanned documents with the original and edited data before you approve.</p>
+      </div>
+      <div class="actions wrap">
+        <button class="button" type="button" data-close-auditor-modal>Close</button>
+      </div>
+    </div>
+    <div class="chip-list auditor-summary-chips">${summaryChips}</div>
+    <div class="auditor-modal-grid">
+      <section class="auditor-modal-section full-span">
+        <h3>Scanned documents</h3>
+        <div class="auditor-doc-grid">
+          ${Object.entries(DOC_LABELS).map(([key, label]) => auditorDocumentPreview(documents[key], label)).join("")}
+        </div>
+      </section>
+      <form id="auditor-review-form" class="auditor-modal-form">
+        <input type="hidden" name="activationId" value="${escapeAttr(activation.id)}" />
+        <section class="auditor-modal-section">
+          <h3>Customer data</h3>
+          <table class="auditor-edit-table">
+            <thead>
+              <tr><th>Field</th><th>Original</th><th>Edited</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "customer",
+                field: "name",
+                label: "Name",
+                original: auditorOriginalValue(activation, "customer", "name"),
+                value: auditorValue(review, activation, "customer", "name"),
+                placeholder: "Customer name",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "customer",
+                field: "phone",
+                label: "Phone",
+                original: auditorOriginalValue(activation, "customer", "phone"),
+                value: auditorValue(review, activation, "customer", "phone"),
+                placeholder: "Phone number",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "customer",
+                field: "email",
+                label: "Email",
+                original: auditorOriginalValue(activation, "customer", "email"),
+                value: auditorValue(review, activation, "customer", "email"),
+                placeholder: "Email",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "customer",
+                field: "address",
+                label: "Address",
+                original: auditorOriginalValue(activation, "customer", "address"),
+                value: auditorValue(review, activation, "customer", "address") || activation.ocr?.customerAddressAr || "",
+                textarea: true,
+                placeholder: "Customer address",
+              })}
+            </tbody>
+          </table>
+        </section>
+        <section class="auditor-modal-section">
+          <h3>Car data</h3>
+          <table class="auditor-edit-table">
+            <thead>
+              <tr><th>Field</th><th>Original</th><th>Edited</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "car",
+                field: "vin",
+                label: "VIN",
+                original: auditorOriginalValue(activation, "car", "vin"),
+                value: auditorValue(review, activation, "car", "vin") || activation.vin,
+                placeholder: "VIN",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "car",
+                field: "engineNumber",
+                label: "Engine number",
+                original: auditorOriginalValue(activation, "car", "engineNumber"),
+                value: auditorValue(review, activation, "car", "engineNumber"),
+                placeholder: "Engine number",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "car",
+                field: "brand",
+                label: "Brand",
+                original: auditorOriginalValue(activation, "car", "brand"),
+                value: auditorValue(review, activation, "car", "brand"),
+                placeholder: "Brand",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "car",
+                field: "model",
+                label: "Model",
+                original: auditorOriginalValue(activation, "car", "model"),
+                value: auditorValue(review, activation, "car", "model"),
+                placeholder: "Model",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "car",
+                field: "year",
+                label: "Year",
+                original: auditorOriginalValue(activation, "car", "year"),
+                value: auditorValue(review, activation, "car", "year"),
+                placeholder: "Year",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "car",
+                field: "color",
+                label: "Color",
+                original: auditorOriginalValue(activation, "car", "color"),
+                value: auditorValue(review, activation, "car", "color"),
+                placeholder: "Color",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "car",
+                field: "warrantyMonths",
+                label: "Warranty months",
+                original: auditorOriginalValue(activation, "car", "warrantyMonths"),
+                value: auditorValue(review, activation, "car", "warrantyMonths") || activation.car?.warrantyMonths || 36,
+                type: "number",
+                placeholder: "36",
+              })}
+            </tbody>
+          </table>
+        </section>
+        <section class="auditor-modal-section">
+          <h3>OCR output</h3>
+          <table class="auditor-edit-table">
+            <thead>
+              <tr><th>Field</th><th>Original</th><th>Edited</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "ocr",
+                field: "customerNameAr",
+                label: "Customer name",
+                original: auditorOriginalValue(activation, "ocr", "customerNameAr"),
+                value: auditorValue(review, activation, "ocr", "customerNameAr"),
+                placeholder: "Arabic customer name",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "ocr",
+                field: "customerAddressAr",
+                label: "Customer address",
+                original: auditorOriginalValue(activation, "ocr", "customerAddressAr"),
+                value: auditorValue(review, activation, "ocr", "customerAddressAr") || activation.ocr?.customerAddressAr || "",
+                textarea: true,
+                placeholder: "Arabic customer address",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "ocr",
+                field: "nationalId",
+                label: "National ID",
+                original: auditorOriginalValue(activation, "ocr", "nationalId"),
+                value: auditorValue(review, activation, "ocr", "nationalId"),
+                placeholder: "National ID",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "ocr",
+                field: "plateNumber",
+                label: "Plate number",
+                original: auditorOriginalValue(activation, "ocr", "plateNumber"),
+                value: auditorValue(review, activation, "ocr", "plateNumber"),
+                placeholder: "Plate number",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "ocr",
+                field: "vin",
+                label: "VIN",
+                original: auditorOriginalValue(activation, "ocr", "vin"),
+                value: auditorValue(review, activation, "ocr", "vin") || activation.vin,
+                placeholder: "VIN",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "ocr",
+                field: "chassisNumber",
+                label: "Chassis number",
+                original: auditorOriginalValue(activation, "ocr", "chassisNumber"),
+                value: auditorValue(review, activation, "ocr", "chassisNumber"),
+                placeholder: "Chassis number",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "ocr",
+                field: "engineNumber",
+                label: "Engine number",
+                original: auditorOriginalValue(activation, "ocr", "engineNumber"),
+                value: auditorValue(review, activation, "ocr", "engineNumber"),
+                placeholder: "Engine number",
+              })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "ocr",
+                field: "licenseOwnerNameAr",
+                label: "License owner name",
+                original: auditorOriginalValue(activation, "ocr", "licenseOwnerNameAr"),
+                value: auditorValue(review, activation, "ocr", "licenseOwnerNameAr"),
+                placeholder: "Arabic license owner name",
+              })}
+            </tbody>
+          </table>
+        </section>
+        <section class="auditor-modal-section full-span">
+          <h3>Notes</h3>
+          <textarea id="auditor-notes" name="notes" placeholder="Auditor notes">${escapeHtml(review.notes || activation.auditor?.notes || "")}</textarea>
+        </section>
+      </form>
+    </div>
+    <div class="actions wrap auditor-modal-actions">
+      <button class="button primary" type="button" id="auditor-save">Save review</button>
+      <button class="button" type="button" id="auditor-approve">Approve</button>
+      <button class="button danger" type="button" id="auditor-reject">Reject</button>
+    </div>
+  `);
+  const form = document.querySelector("#auditor-review-form");
+  document.querySelector("#auditor-save").addEventListener("click", () => saveAuditorReview(activation.id, form));
+  document.querySelector("#auditor-approve").addEventListener("click", () => saveAuditorDecision(activation.id, "approve", form));
+  document.querySelector("#auditor-reject").addEventListener("click", () => saveAuditorDecision(activation.id, "reject", form));
 }
 
 function extractTokenFromQr(value) {
@@ -2023,44 +2397,108 @@ async function refreshStatus() {
 
 async function auditorView() {
   if (!(await ensurePermission("activations.review", "auditor"))) return;
-  renderTemplate("auditor-view");
+  renderTemplate("admin-view");
+  if (!isMobileAdminShell()) closeAdminSidebar();
+  bindAdminSidebar("/auditor");
+  renderAdminHead("Activation review", "Auditor", "Review scanned documents, customer data, car data, and OCR output before approving or rejecting.", `
+    <div class="actions wrap">
+      <button class="button" id="refresh-auditor" type="button">Refresh</button>
+    </div>
+  `);
   document.querySelector("#refresh-auditor").addEventListener("click", refreshAuditor);
   await refreshAuditor();
 }
 
 async function refreshAuditor() {
   const activations = await api("/api/admin/activations");
-  document.querySelector("#auditor-list").innerHTML = activations.map((activation) => `
-    <article class="panel">
-      <h2>${activation.vin} <span class="status">${activation.status}</span></h2>
-      <p><strong>Customer:</strong> ${activation.customer.name} / ${activation.customer.phone}</p>
-      <p><strong>WhatsApp:</strong> ${activation.whatsapp.verified ? "verified from " + activation.whatsapp.verifiedPhone : "pending"}</p>
-      <pre>${JSON.stringify(activation.ocr, null, 2)}</pre>
-      <div class="chips">
-        ${Object.entries(activation.documents || {}).map(([key, url]) => url ? `<a class="chip" target="_blank" href="${url}">${DOC_LABELS[key] || key}</a>` : "").join("")}
+  state.auditorActivations = [...activations].sort((a, b) => {
+    const rank = (activation) => {
+      if (activation.status === "pending_auditor_review") return 0;
+      if (activation.status === "pending_whatsapp_verification") return 1;
+      if (activation.status === "approved") return 2;
+      return 3;
+    };
+    return rank(a) - rank(b) || new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0);
+  });
+  document.querySelector("#admin-page-content").innerHTML = `
+    <section class="panel auditor-list-panel">
+      <div class="section-title">
+        <div>
+          <h2>Activation requests</h2>
+          <p class="hint">Open a request to review the scans, compare the original values, and edit the fields directly in the popup.</p>
+        </div>
+        <span class="chip">${state.auditorActivations.length} requests</span>
       </div>
-      <textarea id="notes-${activation.id}" placeholder="Auditor notes"></textarea>
-      <div class="actions">
-        <button class="button primary" onclick="auditorDecision('${activation.id}', 'approve')">Approve</button>
-        <button class="button danger" onclick="auditorDecision('${activation.id}', 'reject')">Reject</button>
-        ${activation.status === "approved" ? `<a class="button" href="/api/customer/certificate?id=${activation.id}">Download certificate</a>` : ""}
+      <div id="auditor-list" class="auditor-request-grid"></div>
+    </section>
+  `;
+  document.querySelector("#auditor-list").innerHTML = state.auditorActivations.map((activation) => `
+    <button class="auditor-request-card" type="button" data-activation-id="${escapeAttr(activation.id)}">
+      <div class="auditor-request-head">
+        <div>
+          <p class="eyebrow">${escapeHtml(activation.status || "request")}</p>
+          <h3>${escapeHtml(activation.vin || "Unknown VIN")}</h3>
+        </div>
+        <span class="chip ${activation.status === "approved" ? "ok-chip" : activation.status === "rejected" ? "danger-chip" : ""}">${escapeHtml(activation.status || "unknown")}</span>
       </div>
-    </article>
+      <div class="auditor-request-meta">
+        <span><strong>Customer:</strong> ${escapeHtml(activation.customer?.name || "-")}</span>
+        <span><strong>Phone:</strong> ${escapeHtml(activation.customer?.phone || "-")}</span>
+        <span><strong>Car:</strong> ${escapeHtml([activation.car?.brand, activation.car?.model, activation.car?.year].filter(Boolean).join(" ") || "-")}</span>
+        <span><strong>Docs:</strong> ${Object.values(activation.documents || {}).filter(Boolean).length}</span>
+      </div>
+      <div class="chip-list">
+        ${activation.whatsapp?.verified ? `<span class="chip ok-chip">WhatsApp verified</span>` : `<span class="chip">WhatsApp pending</span>`}
+        ${activation.review?.editedAt ? `<span class="chip">Review saved</span>` : `<span class="chip">Needs review</span>`}
+      </div>
+    </button>
   `).join("");
+  document.querySelectorAll("[data-activation-id]").forEach((button) => {
+    button.addEventListener("click", () => openAuditorActivationModal(button.dataset.activationId));
+  });
 }
 
-window.auditorDecision = async function auditorDecision(activationId, decision) {
-  const notes = document.querySelector(`#notes-${activationId}`).value;
+async function saveAuditorReview(activationId, form) {
+  const payload = formDataToNestedObject(new FormData(form));
   try {
-    await api("/api/auditor/decision", {
+    await api("/api/auditor/review-save", {
       method: "POST",
-      body: JSON.stringify({ activationId, decision, notes }),
+      body: JSON.stringify({
+        activationId,
+        ...payload,
+      }),
     });
     await refreshAuditor();
+    closeAuditorModal();
   } catch (error) {
     alert(error.message);
   }
 };
+
+async function saveAuditorDecision(activationId, decision, form) {
+  const payload = formDataToNestedObject(new FormData(form));
+  try {
+    await api("/api/auditor/review-save", {
+      method: "POST",
+      body: JSON.stringify({
+        activationId,
+        ...payload,
+      }),
+    });
+    await api("/api/auditor/decision", {
+      method: "POST",
+      body: JSON.stringify({
+        activationId,
+        decision,
+        notes: payload.notes || "",
+      }),
+    });
+    await refreshAuditor();
+    closeAuditorModal();
+  } catch (error) {
+    alert(error.message);
+  }
+}
 
 async function route() {
   await loadConfig();

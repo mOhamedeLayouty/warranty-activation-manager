@@ -480,6 +480,174 @@ main.admin #admin-page-content {
   width: min(940px, 100%);
 }
 
+.auditor-modal-card {
+  width: min(1200px, 100%);
+}
+
+.auditor-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.auditor-modal-section {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafbfc;
+  overflow-x: auto;
+}
+
+.auditor-modal-section.full-span {
+  grid-column: 1 / -1;
+}
+
+.auditor-modal-section h3 {
+  margin: 0 0 12px;
+}
+
+.auditor-modal-form {
+  display: contents;
+}
+
+.auditor-summary-chips {
+  margin-top: 10px;
+}
+
+.auditor-request-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.auditor-request-card {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.auditor-request-card:hover {
+  border-color: #c8d0de;
+  box-shadow: 0 8px 24px rgba(23, 32, 42, 0.06);
+}
+
+.auditor-request-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.auditor-request-head h3 {
+  margin: 4px 0 0;
+}
+
+.auditor-request-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  color: var(--muted);
+}
+
+.auditor-doc-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.auditor-doc-card {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 10px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.auditor-doc-card img {
+  width: 100%;
+  aspect-ratio: 1 / 1.25;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #f1f5f9;
+}
+
+.auditor-doc-card.missing {
+  min-height: 180px;
+  justify-items: start;
+  background: #fbfbfd;
+}
+
+.auditor-edit-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.auditor-edit-table th,
+.auditor-edit-table td {
+  padding: 10px 8px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+
+.auditor-edit-table th {
+  text-align: left;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.auditor-field-name {
+  width: 18%;
+  font-weight: 600;
+}
+
+.auditor-field-original {
+  width: 25%;
+  color: var(--muted);
+}
+
+.auditor-field-editable {
+  width: 47%;
+}
+
+.auditor-field-action {
+  width: 10%;
+  white-space: nowrap;
+}
+
+.auditor-field-editable input,
+.auditor-field-editable textarea {
+  margin: 0;
+}
+
+.auditor-field-editable textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.auditor-field-editable input[readonly],
+.auditor-field-editable textarea[readonly] {
+  background: #f7f9fc;
+}
+
+.auditor-field-editable input.is-editable,
+.auditor-field-editable textarea.is-editable {
+  border-color: var(--brand);
+  background: #fff;
+}
+
+.auditor-modal-actions {
+  margin-top: 18px;
+}
+
 .role-picker {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1079,6 +1247,52 @@ pre {
 
   .panel.narrow {
     max-width: none;
+  }
+
+  .auditor-modal-card {
+    width: min(100%, 100%);
+    padding: 18px;
+  }
+
+  .auditor-modal-grid,
+  .auditor-doc-grid,
+  .auditor-request-meta {
+    grid-template-columns: 1fr;
+  }
+
+  .auditor-field-name,
+  .auditor-field-original,
+  .auditor-field-editable,
+  .auditor-field-action {
+    width: auto;
+    display: block;
+  }
+
+  .auditor-edit-table,
+  .auditor-edit-table thead,
+  .auditor-edit-table tbody,
+  .auditor-edit-table tr,
+  .auditor-edit-table td,
+  .auditor-edit-table th {
+    display: block;
+  }
+
+  .auditor-edit-table thead {
+    display: none;
+  }
+
+  .auditor-edit-table tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .auditor-edit-table td {
+    padding: 6px 0;
+    border: 0;
+  }
+
+  .auditor-field-action {
+    margin-top: 8px;
   }
 }
 

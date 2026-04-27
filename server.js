@@ -1890,7 +1890,10 @@ async function handleApi(req, res, url) {
 
   if (route === "/api/admin/activations" && method === "GET") {
     if (!requirePermission(req, res, db, "activations.view")) return;
-    return json(res, 200, db.activations);
+    return json(res, 200, db.activations.map((activation) => ({
+      ...activation,
+      car: db.cars.find((item) => item.vin === activation.vin) || null,
+    })));
   }
 
   if (route === "/api/admin/audit-log" && method === "GET") {
@@ -1999,6 +2002,7 @@ async function handleApi(req, res, url) {
         name: payload.customer?.name || "",
         phone: normalizeDigits(payload.customer?.phone || ""),
         email: payload.customer?.email || "",
+        address: payload.customer?.address || "",
       },
       documents: savedDocs,
       ocr: await localOcrFirstPass(savedDocs),
@@ -2080,11 +2084,23 @@ async function handleApi(req, res, url) {
     activation.status = decision;
     activation.auditor = {
       by: payload.auditor || "auditor",
-      notes: payload.notes || "",
+      notes: payload.notes || activation.review?.notes || "",
       decidedAt: nowIso(),
+      review: activation.review || null,
     };
     activation.updatedAt = nowIso();
     const car = db.cars.find((item) => item.vin === activation.vin);
+    if (decision === "approved" && car && activation.review?.car) {
+      const reviewedCar = activation.review.car;
+      car.brand = reviewedCar.brand || car.brand;
+      car.model = reviewedCar.model || car.model;
+      car.year = reviewedCar.year || car.year;
+      car.color = reviewedCar.color || car.color;
+      car.engineNumber = reviewedCar.engineNumber || car.engineNumber;
+      car.warrantyMonths = reviewedCar.warrantyMonths || car.warrantyMonths;
+      car.status = "activated";
+      car.updatedAt = nowIso();
+    }
     if (car) car.status = decision === "approved" ? "activated" : "activation_rejected";
     if (activation.token) {
       const qr = storedQrTokens(db).find((item) => item.token === activation.token);
@@ -2093,6 +2109,50 @@ async function handleApi(req, res, url) {
     log(db, activation.auditor.by, `activation_${decision}`, { activationId: activation.id, vin: activation.vin });
     await writeDb(db);
     return json(res, 200, activation);
+  }
+
+  if (route === "/api/auditor/review-save" && method === "POST") {
+    if (!requirePermission(req, res, db, "activations.review")) return;
+    const payload = await readJson(req);
+    const activation = db.activations.find((item) => item.id === payload.activationId);
+    if (!activation) return json(res, 404, { error: "Activation not found" });
+    const currentCar = db.cars.find((item) => item.vin === activation.vin) || {};
+    const review = {
+      customer: {
+        name: String(payload.customer?.name || "").trim(),
+        phone: normalizeDigits(payload.customer?.phone || ""),
+        email: String(payload.customer?.email || "").trim(),
+        address: String(payload.customer?.address || "").trim(),
+      },
+      car: {
+        vin: normalizeVin(payload.car?.vin || activation.vin || ""),
+        engineNumber: normalizeVin(payload.car?.engineNumber || ""),
+        brand: String(payload.car?.brand || "").trim(),
+        model: String(payload.car?.model || "").trim(),
+        year: String(payload.car?.year || "").trim(),
+        color: String(payload.car?.color || "").trim(),
+        warrantyMonths: Number(payload.car?.warrantyMonths || 0) || currentCar.warrantyMonths || 36,
+      },
+      ocr: {
+        ...(payload.ocr || {}),
+      },
+      notes: String(payload.notes || "").trim(),
+      by: payload.auditor || "auditor",
+      editedAt: nowIso(),
+    };
+    review.original = {
+      customer: { ...(activation.customer || {}) },
+      car: { ...currentCar },
+      ocr: { ...(activation.ocr || {}) },
+    };
+    activation.review = review;
+    activation.customerEdited = review.customer;
+    activation.carEdited = review.car;
+    activation.ocrEdited = review.ocr;
+    activation.updatedAt = nowIso();
+    log(db, review.by, "activation_review_saved", { activationId: activation.id, vin: activation.vin });
+    await writeDb(db);
+    return json(res, 200, { activation });
   }
 
   if (route === "/api/customer/certificate" && method === "GET") {
