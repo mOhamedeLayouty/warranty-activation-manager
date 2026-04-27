@@ -14,6 +14,7 @@ const state = {
   qrSelection: [],
   sessionSyncTimer: null,
   adminSidebarOpen: false,
+  reportPage: "home",
   auditorActivations: [],
   auditorModalActivation: null,
 };
@@ -39,6 +40,14 @@ const ADMIN_SECTIONS = {
   models: { path: "/admin/models", label: "Models", permission: "catalog.view" },
   security: { path: "/admin/security", label: "Security", permission: "security.manage" },
   reports: { path: "/admin/reports", label: "Reports", permission: "reports.view" },
+};
+
+const REPORT_PAGES = {
+  home: { path: "/admin/reports", label: "Reports" },
+  cars: { path: "/admin/reports/cars", label: "Cars" },
+  customers: { path: "/admin/reports/customers", label: "Customers" },
+  qr: { path: "/admin/reports/qr", label: "QR" },
+  audit: { path: "/admin/reports/audit", label: "Audit" },
 };
 
 const DOC_LABELS = {
@@ -268,6 +277,45 @@ function canAccessQrWorkspace() {
 
 function canEditCatalog() {
   return hasPermission("catalog.edit");
+}
+
+function reportPageFromPath(path) {
+  if (path === "/admin/reports") return "home";
+  if (path === "/admin/reports/cars") return "cars";
+  if (path === "/admin/reports/customers") return "customers";
+  if (path === "/admin/reports/qr") return "qr";
+  if (path === "/admin/reports/audit") return "audit";
+  return "home";
+}
+
+function reportPageTitle(page) {
+  return {
+    home: "Reports",
+    cars: "Cars report",
+    customers: "Customer report",
+    qr: "QR report",
+    audit: "Audit log",
+  }[page] || "Reports";
+}
+
+function reportPageDescription(page) {
+  return {
+    home: "Choose a report to open it as its own page. Each report keeps its own filters and XLSX export.",
+    cars: "Filter cars and see activation status beside each vehicle record.",
+    customers: "Filter customers by activation and WhatsApp state.",
+    qr: "Filter printed QR tokens by status and link state.",
+    audit: "Filter the audit trail by actor or action before export.",
+  }[page] || "";
+}
+
+function reportPageNav(activePage) {
+  return `
+    <div class="report-subnav">
+      ${Object.entries(REPORT_PAGES).map(([page, info]) => `
+        <a class="report-subnav-item ${page === activePage ? "active" : ""}" href="${info.path}">${info.label}</a>
+      `).join("")}
+    </div>
+  `;
 }
 
 function closeSecurityModal() {
@@ -915,7 +963,7 @@ async function renderAdminSection(sectionKey) {
   if (!canAccessAdminSection(sectionKey)) return navigate(roleHomePath(current.role));
   renderTemplate("admin-view");
   if (!isMobileAdminShell()) closeAdminSidebar();
-  bindAdminSidebar(ADMIN_SECTIONS[sectionKey]?.path);
+  bindAdminSidebar(sectionKey === "reports" ? location.pathname : ADMIN_SECTIONS[sectionKey]?.path);
   if (sectionKey === "overview") {
     renderAdminHead("Operations dashboard", "Admin workspace", "View the live state of cars, activations, QR linking, and system access.", `
       <div class="actions wrap">
@@ -1081,6 +1129,9 @@ async function renderAdminSection(sectionKey) {
     return;
   }
   if (sectionKey === "reports") {
+    state.reportPage = reportPageFromPath(location.pathname);
+    await renderReportsWorkspace();
+    return;
     const canExportReports = hasPermission("reports.export");
     renderAdminHead("Operational reporting", "Reports", "Filter live records and export XLSX snapshots for cars, customer records, QR tokens, and audit events.");
     document.querySelector("#admin-page-content").innerHTML = `
@@ -1254,11 +1305,12 @@ function bindAdminSidebar(activePath) {
       ? canAccessQrWorkspace()
       : isAuditorLink
         ? hasPermission("activations.review")
-        : isPdiLink
-          ? hasPermission("pdi.link")
-          : (!matchedSection || canAccessAdminSection(matchedSection));
+      : isPdiLink
+        ? hasPermission("pdi.link")
+        : (!matchedSection || canAccessAdminSection(matchedSection));
+    const isReportsLink = href === "/admin/reports" && activePath.startsWith("/admin/reports");
     link.style.display = visible ? "" : "none";
-    link.classList.toggle("active", href === activePath);
+    link.classList.toggle("active", href === activePath || isReportsLink);
     if (!visible) return;
     if (href.startsWith("/")) {
       link.addEventListener("click", (event) => {
@@ -1718,107 +1770,303 @@ function filterAuditReportData(auditLog, filters) {
   });
 }
 
-async function refreshAdminReports() {
+async function renderReportsWorkspace() {
+  const page = state.reportPage || "home";
+  const canExportReports = hasPermission("reports.export");
   const [cars, activations, qrTokens, auditLog] = await Promise.all([
     api("/api/admin/cars"),
     api("/api/admin/activations"),
     api("/api/admin/qr"),
     api("/api/admin/audit-log"),
   ]);
-  const carsFiltered = filterCarsReportData(cars, activations, {
-    q: document.querySelector("#report-cars-search")?.value,
-    activationStatus: document.querySelector("#report-cars-activation")?.value,
-    carStatus: document.querySelector("#report-cars-status")?.value,
-  });
-  const customersFiltered = filterCustomersReportData(activations, {
-    q: document.querySelector("#report-customers-search")?.value,
-    status: document.querySelector("#report-customers-status")?.value,
-    whatsapp: document.querySelector("#report-customers-whatsapp")?.value,
-  });
-  const qrFiltered = filterQrReportData(qrTokens, {
-    q: document.querySelector("#report-qr-search")?.value,
-    status: document.querySelector("#report-qr-status")?.value,
-    linked: document.querySelector("#report-qr-linked")?.value,
-  });
-  const auditFiltered = filterAuditReportData(auditLog, {
-    q: document.querySelector("#report-audit-search")?.value,
-    action: document.querySelector("#report-audit-action")?.value,
-  });
 
-  document.querySelector("#report-kpis").innerHTML = [
+  const kpis = [
     { label: "Cars", value: cars.length, tone: "teal" },
-    { label: "Customer records", value: activations.length, tone: "amber" },
+    { label: "Customers", value: activations.length, tone: "amber" },
     { label: "QR tokens", value: qrTokens.length, tone: "violet" },
     { label: "Audit events", value: auditLog.length, tone: "blue" },
-  ].map((item) => `
-    <article class="kpi-card ${item.tone}">
-      <span>${item.label}</span>
-      <strong>${item.value}</strong>
-    </article>
-  `).join("");
+  ];
 
-  document.querySelector("#cars-table").innerHTML = table(carsFiltered.map(({ car, activation }) => ({
-    vin: car.vin,
-    engineNumber: car.engineNumber,
-    vehicle: `${car.brand} ${car.model} ${car.year}`.trim(),
-    color: car.color,
-    carStatus: car.status,
-    activationStatus: reportActivationStatus(activation),
-    customerName: activation?.customer?.name || "",
-    customerPhone: activation?.customer?.phone || "",
-  })), [
-    { label: "VIN", render: (r) => reportValue(r.vin) },
-    { label: "Engine", render: (r) => reportValue(r.engineNumber) },
-    { label: "Vehicle", render: (r) => reportValue(r.vehicle) },
-    { label: "Color", render: (r) => reportValue(r.color) },
-    { label: "Car status", render: (r) => reportStatusChip(r.carStatus) },
-    { label: "Activation status", render: (r) => reportStatusChip(r.activationStatus) },
-    { label: "Customer", render: (r) => `${reportValue(r.customerName)}<br>${reportValue(r.customerPhone)}` },
-  ]);
+  renderAdminHead(
+    "Operational reporting",
+    reportPageTitle(page),
+    reportPageDescription(page),
+    page === "home" ? "" : `<div class="actions wrap"><a class="button" href="/admin/reports">All reports</a><button class="button" id="refresh-reports" type="button">Refresh</button>${canExportReports ? "<button class='button primary' id='export-active-report' type='button'>Export XLSX</button>" : ""}</div>`
+  );
 
-  document.querySelector("#customers-table").innerHTML = table(customersFiltered.map((activation) => {
-    const customer = reportCustomerSource(activation);
-    const car = cars.find((item) => item.vin === activation.vin) || {};
-    return {
-      id: activation.id,
-      vin: activation.vin,
-      customerName: customer.name || "",
-      customerPhone: customer.phone || "",
-      customerEmail: customer.email || "",
-      customerAddress: customer.address || "",
-      car: `${car.brand || ""} ${car.model || ""} ${car.year || ""}`.trim(),
-      activationStatus: activation.status,
-      whatsapp: activation.whatsapp?.verified ? "verified" : "pending",
-      approvedAt: activation.auditor?.decidedAt || "",
-    };
-  }), [
-    { label: "Activation ID", render: (r) => reportValue(r.id) },
-    { label: "VIN", render: (r) => reportValue(r.vin) },
-    { label: "Customer name", render: (r) => reportValue(r.customerName) },
-    { label: "Phone", render: (r) => reportValue(r.customerPhone) },
-    { label: "Email", render: (r) => reportValue(r.customerEmail) },
-    { label: "Address", render: (r) => reportValue(r.customerAddress) },
-    { label: "Car", render: (r) => reportValue(r.car) },
-    { label: "Activation", render: (r) => reportStatusChip(r.activationStatus) },
-    { label: "WhatsApp", render: (r) => reportStatusChip(r.whatsapp) },
-    { label: "Approved", render: (r) => reportValue(r.approvedAt) },
-  ]);
+  if (page === "home") {
+    document.querySelector("#admin-page-content").innerHTML = `
+      <section class="grid two compact" id="report-kpis"></section>
+      <section class="panel">
+        <div class="section-title">
+          <div>
+            <h2>Choose a report</h2>
+            <p class="hint">Each report opens on its own page with dedicated filters and an XLSX export.</p>
+          </div>
+        </div>
+        <div class="report-home-grid">
+          ${Object.entries(REPORT_PAGES).filter(([key]) => key !== "home").map(([, info]) => `
+            <a class="report-home-card" href="${info.path}">
+              <strong>${escapeHtml(info.label)}</strong>
+              <span class="hint">${escapeHtml(reportPageDescription(info.label.toLowerCase()) || "")}</span>
+            </a>
+          `).join("")}
+        </div>
+      </section>
+    `;
+    document.querySelector("#report-kpis").innerHTML = kpis.map((item) => `
+      <article class="kpi-card ${item.tone}">
+        <span>${item.label}</span>
+        <strong>${item.value}</strong>
+      </article>
+    `).join("");
+    return;
+  }
 
-  document.querySelector("#qr-report-table").innerHTML = table(qrFiltered, [
-    { label: "Token", render: (r) => `<small>${reportValue(r.token)}</small>` },
-    { label: "VIN", render: (r) => reportValue(r.vin, "<span class='hint'>not linked</span>") },
-    { label: "Status", render: (r) => reportStatusChip(r.status) },
-    { label: "Linked by", render: (r) => reportValue(r.linkedBy) },
-    { label: "Linked at", render: (r) => reportValue(r.linkedAt) },
-    { label: "Created", render: (r) => reportValue(r.createdAt) },
-  ]);
+  const sections = {
+    cars: {
+      title: "Cars report",
+      hint: "Includes activation status beside the car record.",
+      filters: `
+        <input id="report-cars-search" placeholder="Search VIN, engine, brand, customer" />
+        <select id="report-cars-activation">
+          <option value="">All activation statuses</option>
+          <option value="no_activation">No activation</option>
+          <option value="pending_whatsapp_verification">Pending WhatsApp</option>
+          <option value="pending_auditor_review">Pending review</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="whatsapp_expired">WhatsApp expired</option>
+        </select>
+        <select id="report-cars-status">
+          <option value="">All car statuses</option>
+          <option value="imported">Imported</option>
+          <option value="linked_to_qr">Linked to QR</option>
+          <option value="pending_customer_activation">Pending activation</option>
+          <option value="activated">Activated</option>
+          <option value="activation_rejected">Activation rejected</option>
+        </select>
+      `,
+      export: () => `/api/admin/export/reports/cars.xlsx?${reportQueryString({
+        q: document.querySelector("#report-cars-search")?.value,
+        activationStatus: document.querySelector("#report-cars-activation")?.value,
+        carStatus: document.querySelector("#report-cars-status")?.value,
+      })}`,
+      table: () => {
+        const filtered = filterCarsReportData(cars, activations, {
+          q: document.querySelector("#report-cars-search")?.value,
+          activationStatus: document.querySelector("#report-cars-activation")?.value,
+          carStatus: document.querySelector("#report-cars-status")?.value,
+        });
+        return table(filtered.map(({ car, activation }) => ({
+          vin: car.vin,
+          engineNumber: car.engineNumber,
+          vehicle: `${car.brand} ${car.model} ${car.year}`.trim(),
+          color: car.color,
+          carStatus: car.status,
+          activationStatus: reportActivationStatus(activation),
+          customerName: activation?.customer?.name || "",
+          customerPhone: activation?.customer?.phone || "",
+        })), [
+          { label: "VIN", render: (r) => reportValue(r.vin) },
+          { label: "Engine", render: (r) => reportValue(r.engineNumber) },
+          { label: "Vehicle", render: (r) => reportValue(r.vehicle) },
+          { label: "Color", render: (r) => reportValue(r.color) },
+          { label: "Car status", render: (r) => reportStatusChip(r.carStatus) },
+          { label: "Activation status", render: (r) => reportStatusChip(r.activationStatus) },
+          { label: "Customer", render: (r) => `${reportValue(r.customerName)}<br>${reportValue(r.customerPhone)}` },
+        ]);
+      },
+    },
+    customers: {
+      title: "Customer report",
+      hint: "All customer fields, activation state, and WhatsApp verification.",
+      filters: `
+        <input id="report-customers-search" placeholder="Search ID, VIN, name, phone, email, address" />
+        <select id="report-customers-status">
+          <option value="">All activation statuses</option>
+          <option value="pending_whatsapp_verification">Pending WhatsApp</option>
+          <option value="pending_auditor_review">Pending review</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="whatsapp_expired">WhatsApp expired</option>
+        </select>
+        <select id="report-customers-whatsapp">
+          <option value="">All WhatsApp states</option>
+          <option value="verified">Verified</option>
+          <option value="pending">Pending</option>
+        </select>
+      `,
+      export: () => `/api/admin/export/reports/customers.xlsx?${reportQueryString({
+        q: document.querySelector("#report-customers-search")?.value,
+        status: document.querySelector("#report-customers-status")?.value,
+        whatsapp: document.querySelector("#report-customers-whatsapp")?.value,
+      })}`,
+      table: () => {
+        const filtered = filterCustomersReportData(activations, {
+          q: document.querySelector("#report-customers-search")?.value,
+          status: document.querySelector("#report-customers-status")?.value,
+          whatsapp: document.querySelector("#report-customers-whatsapp")?.value,
+        });
+        return table(filtered.map((activation) => {
+          const customer = reportCustomerSource(activation);
+          const car = cars.find((item) => item.vin === activation.vin) || {};
+          return {
+            id: activation.id,
+            vin: activation.vin,
+            customerName: customer.name || "",
+            customerPhone: customer.phone || "",
+            customerEmail: customer.email || "",
+            customerAddress: customer.address || "",
+            car: `${car.brand || ""} ${car.model || ""} ${car.year || ""}`.trim(),
+            activationStatus: activation.status,
+            whatsapp: activation.whatsapp?.verified ? "verified" : "pending",
+            approvedAt: activation.auditor?.decidedAt || "",
+          };
+        }), [
+          { label: "Activation ID", render: (r) => reportValue(r.id) },
+          { label: "VIN", render: (r) => reportValue(r.vin) },
+          { label: "Customer name", render: (r) => reportValue(r.customerName) },
+          { label: "Phone", render: (r) => reportValue(r.customerPhone) },
+          { label: "Email", render: (r) => reportValue(r.customerEmail) },
+          { label: "Address", render: (r) => reportValue(r.customerAddress) },
+          { label: "Car", render: (r) => reportValue(r.car) },
+          { label: "Activation", render: (r) => reportStatusChip(r.activationStatus) },
+          { label: "WhatsApp", render: (r) => reportStatusChip(r.whatsapp) },
+          { label: "Approved", render: (r) => reportValue(r.approvedAt) },
+        ]);
+      },
+    },
+    qr: {
+      title: "QR report",
+      hint: "Filter by token status and whether the QR is linked.",
+      filters: `
+        <input id="report-qr-search" placeholder="Search token, VIN, or linked by" />
+        <select id="report-qr-status">
+          <option value="">All statuses</option>
+          <option value="printed">Printed</option>
+          <option value="linked_to_vin">Linked to VIN</option>
+          <option value="activated">Activated</option>
+          <option value="lost">Lost</option>
+          <option value="replaced">Replaced</option>
+        </select>
+        <select id="report-qr-linked">
+          <option value="">All link states</option>
+          <option value="linked">Linked</option>
+          <option value="unlinked">Unlinked</option>
+        </select>
+      `,
+      export: () => `/api/admin/export/reports/qr.xlsx?${reportQueryString({
+        q: document.querySelector("#report-qr-search")?.value,
+        status: document.querySelector("#report-qr-status")?.value,
+        linked: document.querySelector("#report-qr-linked")?.value,
+      })}`,
+      table: () => {
+        const filtered = filterQrReportData(qrTokens, {
+          q: document.querySelector("#report-qr-search")?.value,
+          status: document.querySelector("#report-qr-status")?.value,
+          linked: document.querySelector("#report-qr-linked")?.value,
+        });
+        return table(filtered, [
+          { label: "Token", render: (r) => `<small>${reportValue(r.token)}</small>` },
+          { label: "VIN", render: (r) => reportValue(r.vin, "<span class='hint'>not linked</span>") },
+          { label: "Status", render: (r) => reportStatusChip(r.status) },
+          { label: "Linked by", render: (r) => reportValue(r.linkedBy) },
+          { label: "Linked at", render: (r) => reportValue(r.linkedAt) },
+          { label: "Created", render: (r) => reportValue(r.createdAt) },
+        ]);
+      },
+    },
+    audit: {
+      title: "Audit log",
+      hint: "Search by actor, action, or metadata.",
+      filters: `
+        <input id="report-audit-search" placeholder="Search actor, action, or metadata" />
+        <select id="report-audit-action">
+          <option value="">All actions</option>
+          <option value="car_saved">Car saved</option>
+          <option value="cars_imported">Cars imported</option>
+          <option value="qr_batch_committed">QR batch committed</option>
+          <option value="activation_created">Activation created</option>
+          <option value="activation_review_saved">Review saved</option>
+          <option value="activation_approved">Activation approved</option>
+          <option value="activation_rejected">Activation rejected</option>
+        </select>
+      `,
+      export: () => `/api/admin/export/reports/audit.xlsx?${reportQueryString({
+        q: document.querySelector("#report-audit-search")?.value,
+        action: document.querySelector("#report-audit-action")?.value,
+      })}`,
+      table: () => {
+        const filtered = filterAuditReportData(auditLog, {
+          q: document.querySelector("#report-audit-search")?.value,
+          action: document.querySelector("#report-audit-action")?.value,
+        });
+        return table(filtered.slice(0, 30), [
+          { label: "When", render: (r) => reportValue(r.createdAt) },
+          { label: "Actor", render: (r) => reportValue(r.actor) },
+          { label: "Action", render: (r) => reportValue(r.action) },
+          { label: "Details", render: (r) => `<small>${reportValue(JSON.stringify(r.meta || {}), "<span class='hint'>-</span>")}</small>` },
+        ]);
+      },
+    },
+  };
 
-  document.querySelector("#audit-log-table").innerHTML = table(auditFiltered.slice(0, 30), [
-    { label: "When", render: (r) => reportValue(r.createdAt) },
-    { label: "Actor", render: (r) => reportValue(r.actor) },
-    { label: "Action", render: (r) => reportValue(r.action) },
-    { label: "Details", render: (r) => `<small>${reportValue(JSON.stringify(r.meta || {}), "<span class='hint'>-</span>")}</small>` },
-  ]);
+  const section = sections[page];
+  if (!section) return navigate("/admin/reports");
+  document.querySelector("#admin-page-content").innerHTML = `
+    ${page === "home" ? "" : `<section class="panel report-nav-panel">${reportPageNav(page)}</section>`}
+    ${page === "home" ? `<section class="grid two compact" id="report-kpis"></section>` : ""}
+    ${page === "home" ? "" : `
+      <section class="panel report-sheet">
+        <div class="section-title">
+          <div>
+            <h2>${escapeHtml(section.title)}</h2>
+            <p class="hint">${escapeHtml(section.hint)}</p>
+          </div>
+          <div class="actions wrap">
+            <button class="button" id="refresh-reports" type="button">Refresh</button>
+            ${canExportReports ? `<button class="button primary" id="export-active-report" type="button">Export XLSX</button>` : ""}
+          </div>
+        </div>
+        <div class="report-filters">${section.filters}</div>
+        <div class="table" id="active-report-table"></div>
+      </section>
+    `}
+  `;
+
+  if (page === "home") {
+    document.querySelector("#report-kpis").innerHTML = kpis.map((item) => `
+      <article class="kpi-card ${item.tone}">
+        <span>${item.label}</span>
+        <strong>${item.value}</strong>
+      </article>
+    `).join("");
+    return;
+  }
+
+  const refresh = async () => {
+    document.querySelector("#active-report-table").innerHTML = section.table();
+  };
+  const inputIds = {
+    cars: ["#report-cars-search", "#report-cars-activation", "#report-cars-status"],
+    customers: ["#report-customers-search", "#report-customers-status", "#report-customers-whatsapp"],
+    qr: ["#report-qr-search", "#report-qr-status", "#report-qr-linked"],
+    audit: ["#report-audit-search", "#report-audit-action"],
+  }[page] || [];
+  inputIds.forEach((selector) => {
+    document.querySelector(selector)?.addEventListener("input", refresh);
+    document.querySelector(selector)?.addEventListener("change", refresh);
+  });
+  document.querySelector("#refresh-reports")?.addEventListener("click", refresh);
+  document.querySelector("#export-active-report")?.addEventListener("click", () => {
+    downloadWithStaff(section.export(), `${page}-report.xlsx`);
+  });
+  await refresh();
+}
+
+async function refreshAdminReports() {
+  return renderReportsWorkspace();
 }
 
 async function refreshStaffRoles() {
@@ -2820,7 +3068,11 @@ async function route() {
     "/admin/models": "models",
     "/admin/security": "security",
     "/admin/reports": "reports",
-  }[path];
+    "/admin/reports/cars": "reports",
+    "/admin/reports/customers": "reports",
+    "/admin/reports/qr": "reports",
+    "/admin/reports/audit": "reports",
+  }[path] || (path.startsWith("/admin/reports/") ? "reports" : undefined);
   if (path === "/login") {
     if (current?.role) return navigate(rolePath(current.role));
     const params = new URLSearchParams(location.search);

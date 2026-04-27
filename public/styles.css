@@ -308,6 +308,55 @@ main {
   gap: 18px;
 }
 
+.report-home-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.report-home-card {
+  display: grid;
+  gap: 8px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.report-home-card:hover {
+  border-color: #c8d0de;
+  box-shadow: 0 8px 24px rgba(23, 32, 42, 0.06);
+}
+
+.report-nav-panel {
+  padding: 14px 18px;
+}
+
+.report-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.report-subnav-item {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  background: #fff;
+}
+
+.report-subnav-item.active {
+  color: #fff;
+  border-color: var(--brand);
+  background: var(--brand);
+}
+
+.report-sheet {
+  display: grid;
+  gap: 14px;
+}
+
 .report-panel {
   display: grid;
   gap: 14px;
@@ -1225,11 +1274,16 @@ pre {
   .ocr-summary-grid,
   .ocr-output-grid,
   .report-grid,
+  .report-home-grid,
   .report-filters,
   .role-picker,
   .form-grid.two-up,
   .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .report-subnav {
+    gap: 8px;
   }
 
   .admin-sidebar {

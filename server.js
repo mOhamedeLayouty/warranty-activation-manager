@@ -2487,7 +2487,7 @@ async function handleApi(req, res, url) {
 
 function serveStatic(req, res, url) {
   let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
-  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/reports", "/auditor", "/qr", "/qr/new", "/qr/manage", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
+  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/reports", "/admin/reports/cars", "/admin/reports/customers", "/admin/reports/qr", "/admin/reports/audit", "/auditor", "/qr", "/qr/new", "/qr/manage", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
   if (filePath.startsWith("/uploads/")) {
     const uploadPath = path.normalize(path.join(ROOT, filePath));
     if (!uploadPath.startsWith(UPLOAD_DIR)) return text(res, 403, "Forbidden");
