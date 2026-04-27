@@ -731,7 +731,15 @@ function bindAdminSidebar(activePath) {
     const href = link.getAttribute("href");
     const matchedSection = Object.entries(ADMIN_SECTIONS).find(([, value]) => value.path === href)?.[0];
     const isQrLink = href === "/qr/new" || href === "/qr/manage";
-    const visible = isQrLink ? canAccessQrWorkspace() : (!matchedSection || canAccessAdminSection(matchedSection));
+    const isAuditorLink = href === "/auditor";
+    const isPdiLink = href === "/pdi";
+    const visible = isQrLink
+      ? canAccessQrWorkspace()
+      : isAuditorLink
+        ? hasPermission("activations.review")
+        : isPdiLink
+          ? hasPermission("pdi.link")
+          : (!matchedSection || canAccessAdminSection(matchedSection));
     link.style.display = visible ? "" : "none";
     link.classList.toggle("active", href === activePath);
     if (!visible) return;
