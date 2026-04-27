@@ -3,15 +3,19 @@
   --muted: #607082;
   --line: #d9e1ea;
   --panel: #ffffff;
-  --bg: #f4f7f9;
-  --brand: #6246ea;
-  --brand-dark: #4f39bd;
-  --accent: #f59e0b;
+  --bg: #f5f7fb;
+  --brand: #6f4cf5;
+  --brand-dark: #4f2dd6;
+  --brand-soft: #ece5ff;
+  --accent: #ff9a1f;
+  --accent-soft: #fff0df;
+  --sky: #21c7f3;
+  --sky-soft: #e3f8fd;
   --danger: #b91c1c;
   --ok: #15803d;
-  --sidebar: #17152b;
-  --sidebar-line: #2a2648;
-  --sidebar-ink: #d8d6f3;
+  --sidebar: #171429;
+  --sidebar-line: #2d2747;
+  --sidebar-ink: #dde0ff;
 }
 
 * {
@@ -39,15 +43,32 @@ a {
   justify-content: space-between;
   gap: 20px;
   padding: 14px 24px;
-  background: rgba(255, 255, 255, 0.94);
+  background:
+    linear-gradient(90deg, rgba(111, 76, 245, 0.08), rgba(33, 199, 243, 0.08), rgba(255, 154, 31, 0.08)),
+    rgba(255, 255, 255, 0.96);
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(12px);
 }
 
 .brand {
+  display: grid;
+  gap: 1px;
+  line-height: 1;
   font-weight: 800;
+  color: var(--brand-dark);
+  min-width: 0;
+}
+
+.brand-mark {
   font-size: 20px;
-  color: var(--brand);
+  letter-spacing: 0;
+}
+
+.brand-sub {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: lowercase;
 }
 
 nav {
@@ -64,7 +85,7 @@ nav a {
 
 nav a.active,
 nav a:hover {
-  background: #eeebff;
+  background: var(--brand-soft);
   color: var(--brand-dark);
 }
 
@@ -84,7 +105,7 @@ main {
   overflow: hidden;
   color: #fff;
   background:
-    linear-gradient(110deg, rgba(13, 56, 58, 0.92), rgba(15, 118, 110, 0.66)),
+    linear-gradient(115deg, rgba(111, 76, 245, 0.94), rgba(33, 199, 243, 0.78), rgba(255, 154, 31, 0.42)),
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='700' viewBox='0 0 1200 700'%3E%3Crect width='1200' height='700' fill='%23364854'/%3E%3Cpath d='M160 430h880l-80-150c-22-42-58-70-106-70H340c-46 0-82 25-105 65z' fill='%239fb8bf'/%3E%3Ccircle cx='330' cy='455' r='58' fill='%2317202a'/%3E%3Ccircle cx='870' cy='455' r='58' fill='%2317202a'/%3E%3Cpath d='M380 245h340l55 110H310z' fill='%23d8e8ea'/%3E%3C/svg%3E");
   background-size: cover;
   background-position: center;
@@ -196,7 +217,7 @@ main {
   border: 1px solid var(--sidebar-line);
   border-radius: 8px;
   background:
-    linear-gradient(180deg, rgba(98, 70, 234, 0.24), rgba(23, 21, 43, 0) 26%),
+    linear-gradient(180deg, rgba(111, 76, 245, 0.24), rgba(33, 199, 243, 0.06) 28%, rgba(23, 20, 41, 0) 55%),
     var(--sidebar);
 }
 
@@ -238,8 +259,10 @@ main {
 
 .admin-sidebar-nav a.active {
   color: #fff;
-  border-color: rgba(162, 149, 255, 0.3);
-  background: rgba(98, 70, 234, 0.32);
+  border-color: rgba(111, 76, 245, 0.36);
+  background:
+    linear-gradient(90deg, rgba(111, 76, 245, 0.32), rgba(33, 199, 243, 0.14)),
+    rgba(111, 76, 245, 0.18);
 }
 
 .admin-sidebar-subnav a {
@@ -306,11 +329,11 @@ main {
 }
 
 .kpi-card.teal { background: linear-gradient(180deg, #eefaf8, #fff); }
-.kpi-card.amber { background: linear-gradient(180deg, #fff6e7, #fff); }
+.kpi-card.amber { background: linear-gradient(180deg, #fff3e4, #fff); }
 .kpi-card.red { background: linear-gradient(180deg, #fff0ef, #fff); }
-.kpi-card.violet { background: linear-gradient(180deg, #f2efff, #fff); }
-.kpi-card.green { background: linear-gradient(180deg, #eefaf0, #fff); }
-.kpi-card.blue { background: linear-gradient(180deg, #edf5ff, #fff); }
+.kpi-card.violet { background: linear-gradient(180deg, #f1ebff, #fff); }
+.kpi-card.green { background: linear-gradient(180deg, #edf9f0, #fff); }
+.kpi-card.blue { background: linear-gradient(180deg, #eaf8ff, #fff); }
 
 .grid.two.compact {
   align-items: start;
@@ -363,7 +386,7 @@ main {
 .report-subnav-item.active {
   color: #fff;
   border-color: var(--brand);
-  background: var(--brand);
+  background: linear-gradient(90deg, var(--brand), var(--sky));
 }
 
 .report-sheet {
@@ -377,7 +400,7 @@ main {
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fbfcff;
+  background: linear-gradient(180deg, #fcfdff, #f9fbff);
 }
 
 .report-panel h3 {
@@ -426,7 +449,7 @@ main {
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fbfcff;
+  background: linear-gradient(180deg, #ffffff, #fbfcff);
 }
 
 .ocr-doc-card h3,
@@ -616,7 +639,7 @@ main.admin #admin-page-content {
   text-align: left;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: linear-gradient(180deg, #ffffff, #fbfdff);
   cursor: pointer;
 }
 
@@ -657,7 +680,7 @@ main.admin #admin-page-content {
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: linear-gradient(180deg, #ffffff, #fbfdff);
 }
 
 .auditor-doc-card img {
@@ -764,7 +787,7 @@ main.admin #admin-page-content {
 
 .role-option.selected {
   border-color: var(--brand);
-  background: #e6f4f1;
+  background: linear-gradient(180deg, #f1ebff, #e9f8ff);
   box-shadow: inset 0 0 0 1px var(--brand);
 }
 
@@ -811,7 +834,8 @@ label {
 .button.primary {
   color: #fff;
   border-color: var(--brand);
-  background: var(--brand);
+  background: linear-gradient(90deg, var(--brand-dark), var(--brand));
+  box-shadow: 0 8px 18px rgba(111, 76, 245, 0.18);
 }
 
 .button.danger {
@@ -1139,7 +1163,7 @@ video {
   padding: 7px 10px;
   border-radius: 999px;
   color: var(--brand-dark);
-  background: #dff5ef;
+  background: linear-gradient(90deg, var(--brand-soft), var(--sky-soft));
   font-size: 13px;
   font-weight: 700;
 }
@@ -1149,7 +1173,7 @@ video {
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f8fbff;
+  background: linear-gradient(180deg, #f8fbff, #ffffff);
 }
 
 .security-shell {
@@ -1172,7 +1196,7 @@ video {
   text-align: left;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: linear-gradient(180deg, #ffffff, #fbfdff);
   cursor: pointer;
   transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease;
 }
@@ -1227,7 +1251,7 @@ video {
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fbfdff;
+  background: linear-gradient(180deg, #ffffff, #fbfdff);
 }
 
 .status {

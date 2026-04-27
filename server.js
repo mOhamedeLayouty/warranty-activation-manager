@@ -374,7 +374,7 @@ function filteredAuditReport(db, filters = {}) {
 
 async function sendWorkbook(res, filename, sheets) {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Warranty Activation Manager";
+  workbook.creator = "NexaQR";
   for (const sheet of sheets) {
     const worksheet = workbook.addWorksheet(sheet.name);
     worksheet.columns = sheet.columns;
@@ -1517,7 +1517,7 @@ function writeCertificatePdf(res, activation, car) {
   doc.pipe(res);
   doc.fontSize(22).text("Warranty Certificate", { align: "center" });
   doc.moveDown(0.5);
-  doc.fontSize(10).fillColor("#555").text("Warranty Activation Manager", { align: "center" });
+  doc.fontSize(10).fillColor("#555").text("NexaQR | warranty Activator", { align: "center" });
   doc.moveDown(2);
 
   doc.fillColor("#111").fontSize(13);
@@ -2548,7 +2548,7 @@ async function start() {
   });
 
   server.listen(PORT, HOST, () => {
-    console.log(`Warranty Activation Manager running at http://${HOST}:${PORT}`);
+    console.log(`NexaQR running at http://${HOST}:${PORT}`);
     console.log(`Public base URL: ${PUBLIC_BASE_URL}`);
     console.log(`Storage: ${pgPool ? "PostgreSQL" : "JSON file"}`);
   });
