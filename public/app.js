@@ -2091,7 +2091,10 @@ async function route() {
   if (path === "/pdi") return pdiView();
   if (path === "/activate") return activateView();
   if (path === "/status") return statusView();
-  if (path === "/auditor") return auditorView();
+  if (path === "/auditor") {
+    if (current?.role === "admin") return navigate("/admin");
+    return auditorView();
+  }
   renderTemplate("home-view");
 }
 
