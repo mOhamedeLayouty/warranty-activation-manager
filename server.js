@@ -98,6 +98,7 @@ function defaultStore() {
         host: "",
         port: 587,
         secure: false,
+        allowInvalidCert: false,
         user: "",
         pass: "",
         fromName: "NexaQR",
@@ -661,6 +662,7 @@ function normalizeDb(db) {
     host: String(normalized.settings.smtp.host || "").trim(),
     port: Number(normalized.settings.smtp.port || 587) || 587,
     secure: Boolean(normalized.settings.smtp.secure),
+    allowInvalidCert: Boolean(normalized.settings.smtp.allowInvalidCert),
     user: String(normalized.settings.smtp.user || "").trim(),
     pass: String(normalized.settings.smtp.pass || ""),
     fromName: String(normalized.settings.smtp.fromName || "NexaQR").trim() || "NexaQR",
@@ -754,6 +756,7 @@ function publicSmtpSettings(db) {
     host: smtp.host || "",
     port: Number(smtp.port || 587),
     secure: Boolean(smtp.secure),
+    allowInvalidCert: Boolean(smtp.allowInvalidCert),
     user: smtp.user || "",
     passSet: Boolean(smtp.pass),
     fromName: smtp.fromName || "NexaQR",
@@ -787,6 +790,9 @@ function createSmtpTransport(db) {
     port: Number(smtp.port || 587),
     secure: Boolean(smtp.secure),
   };
+  if (smtp.allowInvalidCert) {
+    config.tls = { rejectUnauthorized: false };
+  }
   if (smtp.user) {
     config.auth = { user: smtp.user, pass: smtp.pass || "" };
   }
@@ -1882,6 +1888,7 @@ async function handleApi(req, res, url) {
       host: String(payload.host || "").trim(),
       port: Number(payload.port || 587) || 587,
       secure: Boolean(payload.secure),
+      allowInvalidCert: Boolean(payload.allowInvalidCert),
       user: String(payload.user || "").trim(),
       pass: String(payload.pass || db.settings.smtp?.pass || ""),
       fromName: String(payload.fromName || "NexaQR").trim() || "NexaQR",

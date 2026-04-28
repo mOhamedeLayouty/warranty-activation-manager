@@ -1153,6 +1153,10 @@ async function renderAdminSection(sectionKey) {
               <span>Secure connection</span>
               <input id="smtp-secure" type="checkbox" />
             </label>
+            <label class="full-span smtp-toggle">
+              <span>Allow invalid certificate</span>
+              <input id="smtp-allow-invalid-cert" type="checkbox" />
+            </label>
             <input id="smtp-user" placeholder="SMTP username" />
             <input id="smtp-pass" type="password" placeholder="Leave blank to keep current password" />
             <input id="smtp-from-name" placeholder="From name" />
@@ -2333,6 +2337,7 @@ async function refreshNotificationsPage() {
   setValue("#smtp-host", smtp.host);
   setValue("#smtp-port", smtp.port);
   setValue("#smtp-secure", smtp.secure);
+  setValue("#smtp-allow-invalid-cert", smtp.allowInvalidCert);
   setValue("#smtp-user", smtp.user);
   setValue("#smtp-pass", "");
   setValue("#smtp-from-name", smtp.fromName);
@@ -2356,6 +2361,7 @@ async function saveNotificationsSettings() {
       host: document.querySelector("#smtp-host").value,
       port: document.querySelector("#smtp-port").value,
       secure: document.querySelector("#smtp-secure").checked,
+      allowInvalidCert: document.querySelector("#smtp-allow-invalid-cert").checked,
       user: document.querySelector("#smtp-user").value,
       pass: document.querySelector("#smtp-pass").value,
       fromName: document.querySelector("#smtp-from-name").value,
