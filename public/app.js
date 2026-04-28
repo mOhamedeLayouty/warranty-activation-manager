@@ -18,6 +18,7 @@ const state = {
   reportPage: "home",
   auditorActivations: [],
   auditorModalActivation: null,
+  smtpTemplateBodyTab: "text",
 };
 
 const ROLE_LABELS = {
@@ -1227,8 +1228,18 @@ async function renderAdminSection(sectionKey) {
           <div class="form-grid two-up">
             <select id="smtp-template-key" class="full-span"></select>
             <input id="smtp-template-subject" class="full-span" placeholder="Subject" />
-            <textarea id="smtp-template-text" class="full-span" rows="8" placeholder="Plain text body"></textarea>
-            <textarea id="smtp-template-html" class="full-span" rows="10" placeholder="HTML body"></textarea>
+            <div class="full-span smtp-body-switch">
+              <button class="button" type="button" data-smtp-body-tab="text">Plain text</button>
+              <button class="button" type="button" data-smtp-body-tab="html">HTML</button>
+            </div>
+            <div class="full-span smtp-body-panel" data-smtp-body-panel="text">
+              <label>Plain text body</label>
+              <textarea id="smtp-template-text" rows="10" placeholder="Plain text body"></textarea>
+            </div>
+            <div class="full-span smtp-body-panel" data-smtp-body-panel="html">
+              <label>HTML body</label>
+              <textarea id="smtp-template-html" rows="10" placeholder="HTML body"></textarea>
+            </div>
           </div>
           <div class="grid two compact">
             <div class="panel template-help">
@@ -1255,6 +1266,9 @@ async function renderAdminSection(sectionKey) {
     document.querySelector("#test-smtp-settings").addEventListener("click", testNotificationsEmail);
     document.querySelector("#save-smtp-template").addEventListener("click", saveNotificationsTemplate);
     document.querySelector("#smtp-template-key").addEventListener("change", () => loadSelectedSmtpTemplate());
+    document.querySelectorAll("[data-smtp-body-tab]").forEach((button) => {
+      button.addEventListener("click", () => setSmtpTemplateBodyTab(button.dataset.smtpBodyTab));
+    });
     await refreshNotificationsPage();
     return;
   }
@@ -2439,6 +2453,7 @@ function renderSmtpTemplateEditor(templates, key) {
   if (subject) subject.value = template.subject || "";
   if (text) text.value = template.text || "";
   if (html) html.value = template.html || "";
+  setSmtpTemplateBodyTab(state.smtpTemplateBodyTab || "text", true);
   if (vars) {
     vars.innerHTML = `
       <table class="template-var-table-inner">
@@ -2458,6 +2473,20 @@ function renderSmtpTemplateEditor(templates, key) {
         </tbody>
       </table>
     `;
+  }
+}
+
+function setSmtpTemplateBodyTab(tab, silent = false) {
+  state.smtpTemplateBodyTab = tab === "html" ? "html" : "text";
+  document.querySelectorAll("[data-smtp-body-tab]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.smtpBodyTab === state.smtpTemplateBodyTab);
+  });
+  document.querySelectorAll("[data-smtp-body-panel]").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.smtpBodyPanel !== state.smtpTemplateBodyTab);
+  });
+  if (!silent) {
+    const focused = document.querySelector(state.smtpTemplateBodyTab === "html" ? "#smtp-template-html" : "#smtp-template-text");
+    focused?.focus();
   }
 }
 

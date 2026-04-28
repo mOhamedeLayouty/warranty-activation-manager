@@ -1212,6 +1212,25 @@ video {
   margin: 0;
 }
 
+.smtp-body-switch {
+  display: flex;
+  gap: 8px;
+}
+
+.smtp-body-switch .button.active {
+  color: #fff;
+  border-color: var(--brand);
+  background: linear-gradient(90deg, var(--brand-dark), var(--brand));
+}
+
+.smtp-body-panel.hidden {
+  display: none;
+}
+
+.smtp-body-panel label {
+  margin-bottom: 6px;
+}
+
 .template-var-table {
   overflow-x: auto;
 }
