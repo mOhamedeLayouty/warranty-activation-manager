@@ -747,6 +747,7 @@ function normalizeDb(db) {
     replyTo: String(normalized.settings.smtp.replyTo || "").trim(),
     auditorRecipients: String(normalized.settings.smtp.auditorRecipients || "").trim(),
     testRecipient: String(normalized.settings.smtp.testRecipient || "").trim(),
+    templates: normalizeSmtpTemplates(normalized.settings.smtp.templates),
     updatedAt: normalized.settings.smtp.updatedAt || nowIso(),
   };
   normalized.settings.brands = normalized.settings.brands
