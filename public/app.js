@@ -81,32 +81,32 @@ const SMTP_TEMPLATE_LABELS = {
 };
 
 const SMTP_TEMPLATE_VARS = [
-  "{{customerName}}",
-  "{{customerEmail}}",
-  "{{customerPhone}}",
-  "{{activationId}}",
-  "{{vin}}",
-  "{{carBrand}}",
-  "{{carModel}}",
-  "{{carYear}}",
-  "{{carName}}",
-  "{{status}}",
-  "{{decision}}",
-  "{{decisionLabel}}",
-  "{{statusUrl}}",
-  "{{certificateUrl}}",
-  "{{manualUrl}}",
-  "{{auditorUrl}}",
-  "{{customerWarrantyStatusUrl}}",
-  "{{warrantyCertificateDownloadUrl}}",
-  "{{ownerManualDownloadUrl}}",
-  "{{statusLinkHtml}}",
-  "{{certificateLinkHtml}}",
-  "{{manualLinkHtml}}",
-  "{{auditorLinkHtml}}",
-  "{{customerWarrantyStatusLinkHtml}}",
-  "{{warrantyCertificateDownloadLinkHtml}}",
-  "{{ownerManualDownloadLinkHtml}}",
+  { variable: "{{customerName}}", description: "Customer full name." },
+  { variable: "{{customerEmail}}", description: "Customer email address." },
+  { variable: "{{customerPhone}}", description: "Customer phone number." },
+  { variable: "{{activationId}}", description: "Unique warranty activation request ID." },
+  { variable: "{{vin}}", description: "Vehicle VIN or chassis number." },
+  { variable: "{{carBrand}}", description: "Vehicle brand name." },
+  { variable: "{{carModel}}", description: "Vehicle model name." },
+  { variable: "{{carYear}}", description: "Vehicle model year." },
+  { variable: "{{carName}}", description: "Combined vehicle name made from brand, model, and year." },
+  { variable: "{{status}}", description: "Current activation status value." },
+  { variable: "{{decision}}", description: "Auditor decision value such as approved or rejected." },
+  { variable: "{{decisionLabel}}", description: "Readable approval label such as Approved or Rejected." },
+  { variable: "{{statusUrl}}", description: "Raw URL for the customer warranty status page." },
+  { variable: "{{certificateUrl}}", description: "Raw URL for the warranty certificate download." },
+  { variable: "{{manualUrl}}", description: "Raw URL for the owner manual download." },
+  { variable: "{{auditorUrl}}", description: "Raw URL for the auditor workspace." },
+  { variable: "{{customerWarrantyStatusUrl}}", description: "Friendly alias for the customer warranty status page URL." },
+  { variable: "{{warrantyCertificateDownloadUrl}}", description: "Friendly alias for the warranty certificate download URL." },
+  { variable: "{{ownerManualDownloadUrl}}", description: "Friendly alias for the owner manual download URL." },
+  { variable: "{{statusLinkHtml}}", description: "Ready-made HTML link for the customer warranty status page." },
+  { variable: "{{certificateLinkHtml}}", description: "Ready-made HTML link for the warranty certificate download." },
+  { variable: "{{manualLinkHtml}}", description: "Ready-made HTML link for the owner manual download." },
+  { variable: "{{auditorLinkHtml}}", description: "Ready-made HTML link for the auditor workspace." },
+  { variable: "{{customerWarrantyStatusLinkHtml}}", description: "Friendly HTML link for the customer warranty status page." },
+  { variable: "{{warrantyCertificateDownloadLinkHtml}}", description: "Friendly HTML link for the warranty certificate download." },
+  { variable: "{{ownerManualDownloadLinkHtml}}", description: "Friendly HTML link for the owner manual download." },
 ];
 
 async function api(path, options = {}) {
@@ -1233,7 +1233,7 @@ async function renderAdminSection(sectionKey) {
           <div class="grid two compact">
             <div class="panel template-help">
               <h3>Available variables</h3>
-              <div class="chip-list" id="smtp-template-vars"></div>
+              <div class="template-var-table" id="smtp-template-vars"></div>
             </div>
             <div class="panel template-help">
               <h3>Preview links</h3>
@@ -2440,7 +2440,24 @@ function renderSmtpTemplateEditor(templates, key) {
   if (text) text.value = template.text || "";
   if (html) html.value = template.html || "";
   if (vars) {
-    vars.innerHTML = SMTP_TEMPLATE_VARS.map((variable) => `<span class="chip">${variable}</span>`).join("");
+    vars.innerHTML = `
+      <table class="template-var-table-inner">
+        <thead>
+          <tr>
+            <th>Variable</th>
+            <th>Description</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${SMTP_TEMPLATE_VARS.map((item) => `
+            <tr>
+              <td><code>${item.variable}</code></td>
+              <td>${escapeHtml(item.description)}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    `;
   }
 }
 

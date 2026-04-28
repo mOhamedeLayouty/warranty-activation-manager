@@ -1212,6 +1212,38 @@ video {
   margin: 0;
 }
 
+.template-var-table {
+  overflow-x: auto;
+}
+
+.template-var-table-inner {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.template-var-table-inner th,
+.template-var-table-inner td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.template-var-table-inner th {
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.template-var-table-inner code {
+  color: var(--brand-dark);
+  background: var(--brand-soft);
+  padding: 2px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
 .template-link-list {
   margin: 0;
   padding-left: 18px;
