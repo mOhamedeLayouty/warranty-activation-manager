@@ -8,6 +8,7 @@ const state = {
   session: null,
   staffRoleData: null,
   staffUsersData: null,
+  smtpSettingsData: null,
   securityModal: null,
   qrTokens: [],
   qrDraftTokens: [],
@@ -39,6 +40,7 @@ const ADMIN_SECTIONS = {
   brands: { path: "/admin/brands", label: "Brands", permission: "catalog.view" },
   models: { path: "/admin/models", label: "Models", permission: "catalog.view" },
   security: { path: "/admin/security", label: "Security", permission: "security.manage" },
+  notifications: { path: "/admin/notifications", label: "Notifications", permission: "security.manage" },
   reports: { path: "/admin/reports", label: "Reports", permission: "reports.view" },
 };
 
@@ -1126,6 +1128,61 @@ async function renderAdminSection(sectionKey) {
     document.querySelector("#open-staff-roles").addEventListener("click", openStaffRolesModal);
     document.querySelector("#new-staff-user-button").addEventListener("click", openCreateStaffUserModal);
     await refreshStaffUsers();
+    return;
+  }
+  if (sectionKey === "notifications") {
+    renderAdminHead("Notifications and email", "SMTP settings", "Configure the outgoing mail server used for customer and auditor notifications.");
+    document.querySelector("#admin-page-content").innerHTML = `
+      <section class="grid two">
+        <div class="panel">
+          <div class="section-title">
+            <div>
+              <h2>SMTP settings</h2>
+              <p class="hint">Emails stay off until the SMTP server is enabled and saved.</p>
+            </div>
+            <span class="chip">Email delivery</span>
+          </div>
+          <div class="form-grid two-up">
+            <label class="full-span smtp-toggle">
+              <span>Enabled</span>
+              <input id="smtp-enabled" type="checkbox" />
+            </label>
+            <input id="smtp-host" placeholder="smtp.example.com" />
+            <input id="smtp-port" type="number" min="1" max="65535" placeholder="587" />
+            <label class="full-span smtp-toggle">
+              <span>Secure connection</span>
+              <input id="smtp-secure" type="checkbox" />
+            </label>
+            <input id="smtp-user" placeholder="SMTP username" />
+            <input id="smtp-pass" type="password" placeholder="Leave blank to keep current password" />
+            <input id="smtp-from-name" placeholder="From name" />
+            <input id="smtp-from-email" placeholder="from@example.com" />
+            <input id="smtp-reply-to" placeholder="replyto@example.com" />
+            <textarea id="smtp-auditor-recipients" class="full-span" rows="3" placeholder="auditor1@example.com, auditor2@example.com"></textarea>
+          </div>
+          <p class="hint">Use commas or new lines for multiple auditor recipients.</p>
+        </div>
+        <div class="panel">
+          <div class="section-title">
+            <div>
+              <h2>Quick test</h2>
+              <p class="hint">Send a live test email after saving the SMTP details.</p>
+            </div>
+            <button class="button" id="refresh-smtp-settings">Reload</button>
+          </div>
+          <input id="smtp-test-recipient" placeholder="test@example.com" />
+          <div class="actions wrap">
+            <button class="button primary" id="save-smtp-settings" type="button">Save SMTP settings</button>
+            <button class="button" id="test-smtp-settings" type="button">Send test email</button>
+          </div>
+          <div id="smtp-result"></div>
+        </div>
+      </section>
+    `;
+    document.querySelector("#refresh-smtp-settings").addEventListener("click", refreshNotificationsPage);
+    document.querySelector("#save-smtp-settings").addEventListener("click", saveNotificationsSettings);
+    document.querySelector("#test-smtp-settings").addEventListener("click", testNotificationsEmail);
+    await refreshNotificationsPage();
     return;
   }
   if (sectionKey === "reports") {
@@ -2262,6 +2319,86 @@ async function refreshStaffUsers() {
   });
 }
 
+async function refreshNotificationsPage() {
+  const data = await api("/api/admin/settings/smtp");
+  state.smtpSettingsData = data.smtp;
+  const smtp = data.smtp || {};
+  const setValue = (selector, value) => {
+    const input = document.querySelector(selector);
+    if (!input) return;
+    if (input.type === "checkbox") input.checked = Boolean(value);
+    else input.value = value ?? "";
+  };
+  setValue("#smtp-enabled", smtp.enabled);
+  setValue("#smtp-host", smtp.host);
+  setValue("#smtp-port", smtp.port);
+  setValue("#smtp-secure", smtp.secure);
+  setValue("#smtp-user", smtp.user);
+  setValue("#smtp-pass", "");
+  setValue("#smtp-from-name", smtp.fromName);
+  setValue("#smtp-from-email", smtp.fromEmail);
+  setValue("#smtp-reply-to", smtp.replyTo);
+  setValue("#smtp-auditor-recipients", smtp.auditorRecipients);
+  setValue("#smtp-test-recipient", smtp.testRecipient);
+  const result = document.querySelector("#smtp-result");
+  if (result) {
+    result.innerHTML = smtp.enabled
+      ? `<p class="hint">SMTP is enabled. Last updated ${smtp.updatedAt ? new Date(smtp.updatedAt).toLocaleString() : "-"}</p>`
+      : `<p class="hint">SMTP is disabled until you save the settings and enable it.</p>`;
+  }
+}
+
+async function saveNotificationsSettings() {
+  const result = document.querySelector("#smtp-result");
+  try {
+    const payload = {
+      enabled: document.querySelector("#smtp-enabled").checked,
+      host: document.querySelector("#smtp-host").value,
+      port: document.querySelector("#smtp-port").value,
+      secure: document.querySelector("#smtp-secure").checked,
+      user: document.querySelector("#smtp-user").value,
+      pass: document.querySelector("#smtp-pass").value,
+      fromName: document.querySelector("#smtp-from-name").value,
+      fromEmail: document.querySelector("#smtp-from-email").value,
+      replyTo: document.querySelector("#smtp-reply-to").value,
+      auditorRecipients: document.querySelector("#smtp-auditor-recipients").value,
+      testRecipient: document.querySelector("#smtp-test-recipient").value,
+    };
+    const data = await api("/api/admin/settings/smtp", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    state.smtpSettingsData = data.smtp;
+    if (result) {
+      result.innerHTML = card("SMTP saved", `
+        <p>Settings updated successfully.</p>
+        <p class="hint">Password is preserved when the password field is left blank.</p>
+      `);
+    }
+    await refreshNotificationsPage();
+  } catch (error) {
+    if (result) result.innerHTML = `<p class="error">${error.message}</p>`;
+  }
+}
+
+async function testNotificationsEmail() {
+  const result = document.querySelector("#smtp-result");
+  try {
+    const recipient = document.querySelector("#smtp-test-recipient").value || state.smtpSettingsData?.testRecipient || "";
+    const data = await api("/api/admin/settings/smtp/test", {
+      method: "POST",
+      body: JSON.stringify({ recipient }),
+    });
+    if (result) {
+      result.innerHTML = card("Test email sent", `
+        <p>Sent to <strong>${escapeHtml(data.recipient)}</strong>.</p>
+      `);
+    }
+  } catch (error) {
+    if (result) result.innerHTML = `<p class="error">${error.message}</p>`;
+  }
+}
+
 function openCreateStaffUserModal() {
   state.securityModal = { kind: "create" };
   openSecurityModal(`
@@ -3143,6 +3280,7 @@ async function route() {
     "/admin/brands": "brands",
     "/admin/models": "models",
     "/admin/security": "security",
+    "/admin/notifications": "notifications",
     "/admin/reports": "reports",
     "/admin/reports/cars": "reports",
     "/admin/reports/customers": "reports",

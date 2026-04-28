@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const QRCode = require("qrcode");
+const nodemailer = require("nodemailer");
 const { Pool } = require("pg");
 const PDFDocument = require("pdfkit");
 const XLSX = require("xlsx");
@@ -92,6 +93,20 @@ function defaultStore() {
       whatsappNumber: WHATSAPP_NUMBER,
       publicBaseUrl: PUBLIC_BASE_URL,
       authVersion: 1,
+      smtp: {
+        enabled: false,
+        host: "",
+        port: 587,
+        secure: false,
+        user: "",
+        pass: "",
+        fromName: "NexaQR",
+        fromEmail: "",
+        replyTo: "",
+        auditorRecipients: "",
+        testRecipient: "",
+        updatedAt: createdAt,
+      },
       brands: [],
       models: [],
       staffRoles: Object.fromEntries(Object.entries(STAFF_KEYS).map(([role, key]) => [role, makeStaffRoleRecord(role, key, createdAt)])),
@@ -550,6 +565,15 @@ function normalizeArabic(value = "") {
     .trim();
 }
 
+function escapeHtml(value = "") {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function normalizeVin(value = "") {
   return normalizeDigits(value).replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
 }
@@ -606,6 +630,7 @@ function normalizeDb(db) {
   normalized.settings.whatsappNumber ||= WHATSAPP_NUMBER;
   normalized.settings.publicBaseUrl ||= PUBLIC_BASE_URL;
   normalized.settings.authVersion ||= 1;
+  normalized.settings.smtp ||= {};
   normalized.settings.brands ||= [];
   normalized.settings.models ||= [];
   normalized.settings.staffRoles ||= {};
@@ -631,6 +656,20 @@ function normalizeDb(db) {
       }));
     }
   }
+  normalized.settings.smtp = {
+    enabled: Boolean(normalized.settings.smtp.enabled),
+    host: String(normalized.settings.smtp.host || "").trim(),
+    port: Number(normalized.settings.smtp.port || 587) || 587,
+    secure: Boolean(normalized.settings.smtp.secure),
+    user: String(normalized.settings.smtp.user || "").trim(),
+    pass: String(normalized.settings.smtp.pass || ""),
+    fromName: String(normalized.settings.smtp.fromName || "NexaQR").trim() || "NexaQR",
+    fromEmail: String(normalized.settings.smtp.fromEmail || "").trim(),
+    replyTo: String(normalized.settings.smtp.replyTo || "").trim(),
+    auditorRecipients: String(normalized.settings.smtp.auditorRecipients || "").trim(),
+    testRecipient: String(normalized.settings.smtp.testRecipient || "").trim(),
+    updatedAt: normalized.settings.smtp.updatedAt || nowIso(),
+  };
   normalized.settings.brands = normalized.settings.brands
     .map((brand) => ({
       id: brand.id || uid("br_"),
@@ -706,6 +745,214 @@ function publicPermissions() {
     permission,
     label,
   }));
+}
+
+function publicSmtpSettings(db) {
+  const smtp = db.settings?.smtp || {};
+  return {
+    enabled: Boolean(smtp.enabled),
+    host: smtp.host || "",
+    port: Number(smtp.port || 587),
+    secure: Boolean(smtp.secure),
+    user: smtp.user || "",
+    passSet: Boolean(smtp.pass),
+    fromName: smtp.fromName || "NexaQR",
+    fromEmail: smtp.fromEmail || "",
+    replyTo: smtp.replyTo || "",
+    auditorRecipients: smtp.auditorRecipients || "",
+    testRecipient: smtp.testRecipient || "",
+    updatedAt: smtp.updatedAt || "",
+  };
+}
+
+function parseEmailList(value) {
+  return String(value || "")
+    .split(/[\n,;]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function smtpFromHeader(db) {
+  const smtp = db.settings?.smtp || {};
+  const fromName = smtp.fromName || "NexaQR";
+  const fromEmail = smtp.fromEmail || "";
+  return fromEmail ? `"${fromName.replace(/"/g, "'")}" <${fromEmail}>` : fromName;
+}
+
+function createSmtpTransport(db) {
+  const smtp = db.settings?.smtp || {};
+  if (!smtp.enabled || !smtp.host || !smtp.fromEmail) return null;
+  const config = {
+    host: smtp.host,
+    port: Number(smtp.port || 587),
+    secure: Boolean(smtp.secure),
+  };
+  if (smtp.user) {
+    config.auth = { user: smtp.user, pass: smtp.pass || "" };
+  }
+  return nodemailer.createTransport(config);
+}
+
+async function sendAppMail(db, { to, subject, text, html, replyTo }) {
+  const recipients = parseEmailList(to);
+  if (!recipients.length) return { skipped: true, reason: "no_recipient" };
+  const transport = createSmtpTransport(db);
+  if (!transport) return { skipped: true, reason: "smtp_disabled" };
+  await transport.sendMail({
+    from: smtpFromHeader(db),
+    to: recipients.join(", "),
+    replyTo: replyTo || db.settings?.smtp?.replyTo || undefined,
+    subject,
+    text,
+    html,
+  });
+  return { ok: true };
+}
+
+function mailActivationCustomerSubject(activation) {
+  return `Warranty request received - ${activation.id}`;
+}
+
+function mailActivationCustomerText(db, activation) {
+  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
+  return [
+    `Hello ${activation.customer?.name || "Customer"},`,
+    "",
+    `Your warranty activation request has been received.`,
+    `Activation ID: ${activation.id}`,
+    `Vehicle: ${activation.vin}`,
+    `Status: ${activation.status}`,
+    "",
+    `Track your request here: ${baseUrl}/status`,
+    "",
+    "If you did not submit this request, please contact support.",
+  ].join("\n");
+}
+
+function mailActivationCustomerHtml(db, activation) {
+  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
+  return `
+    <p>Hello ${escapeHtml(activation.customer?.name || "Customer")},</p>
+    <p>Your warranty activation request has been received.</p>
+    <ul>
+      <li><strong>Activation ID:</strong> ${escapeHtml(activation.id)}</li>
+      <li><strong>Vehicle:</strong> ${escapeHtml(activation.vin)}</li>
+      <li><strong>Status:</strong> ${escapeHtml(activation.status)}</li>
+    </ul>
+    <p><a href="${escapeHtml(`${baseUrl}/status`)}">Track your request</a></p>
+  `;
+}
+
+function mailActivationAuditorSubject(activation) {
+  return `New warranty activation for review - ${activation.id}`;
+}
+
+function mailActivationAuditorText(db, activation) {
+  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
+  return [
+    "A new warranty activation is ready for review.",
+    "",
+    `Activation ID: ${activation.id}`,
+    `Customer: ${activation.customer?.name || ""}`,
+    `Phone: ${activation.customer?.phone || ""}`,
+    `Email: ${activation.customer?.email || ""}`,
+    `VIN: ${activation.vin}`,
+    "",
+    `Open the auditor page: ${baseUrl}/auditor`,
+  ].join("\n");
+}
+
+function mailActivationAuditorHtml(db, activation) {
+  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
+  return `
+    <p>A new warranty activation is ready for review.</p>
+    <ul>
+      <li><strong>Activation ID:</strong> ${escapeHtml(activation.id)}</li>
+      <li><strong>Customer:</strong> ${escapeHtml(activation.customer?.name || "")}</li>
+      <li><strong>Phone:</strong> ${escapeHtml(activation.customer?.phone || "")}</li>
+      <li><strong>Email:</strong> ${escapeHtml(activation.customer?.email || "")}</li>
+      <li><strong>VIN:</strong> ${escapeHtml(activation.vin)}</li>
+    </ul>
+    <p><a href="${escapeHtml(`${baseUrl}/auditor`)}">Open auditor workspace</a></p>
+  `;
+}
+
+function mailActivationDecisionSubject(activation, decision) {
+  return `Warranty activation ${decision} - ${activation.id}`;
+}
+
+function mailActivationDecisionText(db, activation, decision) {
+  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
+  return [
+    `Your warranty activation request has been ${decision}.`,
+    "",
+    `Activation ID: ${activation.id}`,
+    `Vehicle: ${activation.vin}`,
+    "",
+    `View status: ${baseUrl}/status`,
+  ].join("\n");
+}
+
+function mailActivationDecisionHtml(db, activation, decision) {
+  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
+  return `
+    <p>Your warranty activation request has been <strong>${escapeHtml(decision)}</strong>.</p>
+    <ul>
+      <li><strong>Activation ID:</strong> ${escapeHtml(activation.id)}</li>
+      <li><strong>Vehicle:</strong> ${escapeHtml(activation.vin)}</li>
+    </ul>
+    <p><a href="${escapeHtml(`${baseUrl}/status`)}">View status</a></p>
+  `;
+}
+
+async function notifyActivationCreated(db, activation) {
+  const tasks = [];
+  if (activation.customer?.email) {
+    tasks.push({
+      target: "customer",
+      promise: sendAppMail(db, {
+        to: activation.customer.email,
+        subject: mailActivationCustomerSubject(activation),
+        text: mailActivationCustomerText(db, activation),
+        html: mailActivationCustomerHtml(db, activation),
+      }),
+    });
+  }
+  const auditorRecipients = db.settings?.smtp?.auditorRecipients || "";
+  if (auditorRecipients) {
+    tasks.push({
+      target: "auditor",
+      promise: sendAppMail(db, {
+        to: auditorRecipients,
+        subject: mailActivationAuditorSubject(activation),
+        text: mailActivationAuditorText(db, activation),
+        html: mailActivationAuditorHtml(db, activation),
+      }),
+    });
+  }
+  if (!tasks.length) return { skipped: true, reason: "no_recipients" };
+  const results = await Promise.allSettled(tasks.map((task) => task.promise));
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      const target = tasks[index]?.target || "unknown";
+      log(db, "smtp", "activation_created_email_failed", {
+        activationId: activation.id,
+        target,
+        error: result.reason?.message || String(result.reason || "SMTP send failed"),
+      });
+    }
+  });
+  return results;
+}
+
+async function notifyActivationDecision(db, activation, decision) {
+  if (!activation.customer?.email) return { skipped: true, reason: "no_customer_email" };
+  return sendAppMail(db, {
+    to: activation.customer.email,
+    subject: mailActivationDecisionSubject(activation, decision),
+    text: mailActivationDecisionText(db, activation, decision),
+    html: mailActivationDecisionHtml(db, activation, decision),
+  });
 }
 
 function isStoredQrToken(qr) {
@@ -1621,6 +1868,55 @@ async function handleApi(req, res, url) {
     });
   }
 
+  if (route === "/api/admin/settings/smtp" && method === "GET") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    return json(res, 200, { smtp: publicSmtpSettings(db) });
+  }
+
+  if (route === "/api/admin/settings/smtp" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    db.settings.smtp = {
+      ...db.settings.smtp,
+      enabled: Boolean(payload.enabled),
+      host: String(payload.host || "").trim(),
+      port: Number(payload.port || 587) || 587,
+      secure: Boolean(payload.secure),
+      user: String(payload.user || "").trim(),
+      pass: String(payload.pass || db.settings.smtp?.pass || ""),
+      fromName: String(payload.fromName || "NexaQR").trim() || "NexaQR",
+      fromEmail: String(payload.fromEmail || "").trim(),
+      replyTo: String(payload.replyTo || "").trim(),
+      auditorRecipients: String(payload.auditorRecipients || "").trim(),
+      testRecipient: String(payload.testRecipient || "").trim(),
+      updatedAt: nowIso(),
+    };
+    log(db, "admin", "smtp_settings_updated", { enabled: db.settings.smtp.enabled, host: db.settings.smtp.host, port: db.settings.smtp.port });
+    await writeDb(db);
+    return json(res, 200, { smtp: publicSmtpSettings(db) });
+  }
+
+  if (route === "/api/admin/settings/smtp/test" && method === "POST") {
+    if (!requireStaff(req, res, db, ["admin"])) return;
+    const payload = await readJson(req);
+    const recipient = String(payload.recipient || db.settings.smtp?.testRecipient || db.settings.smtp?.auditorRecipients || "").trim();
+    if (!recipient) return json(res, 400, { error: "Test recipient is required" });
+    try {
+      const result = await sendAppMail(db, {
+        to: recipient,
+        subject: "NexaQR SMTP test",
+        text: "This is a test email from NexaQR.",
+        html: "<p>This is a test email from <strong>NexaQR</strong>.</p>",
+      });
+      if (result?.skipped) return json(res, 400, { error: "SMTP is not enabled or not configured yet" });
+    } catch (error) {
+      log(db, "smtp", "smtp_test_failed", { recipient, error: error.message });
+      return json(res, 500, { error: error.message || "SMTP test failed" });
+    }
+    log(db, "admin", "smtp_test_sent", { recipient });
+    return json(res, 200, { ok: true, recipient });
+  }
+
   if (route === "/api/admin/settings/staff-roles/permissions" && method === "POST") {
     if (!requireStaff(req, res, db, ["admin"])) return;
     const payload = await readJson(req);
@@ -2341,6 +2637,10 @@ async function handleApi(req, res, url) {
     car.status = "pending_customer_activation";
     log(db, "customer", "activation_created", { activationId, vin });
     await writeDb(db);
+    await notifyActivationCreated(db, activation).catch(async (error) => {
+      log(db, "smtp", "activation_created_email_failed", { activationId, error: error.message });
+      await writeDb(db).catch(() => null);
+    });
     const whatsappText = encodeURIComponent(whatsappToken);
     return json(res, 201, {
       activation,
@@ -2430,6 +2730,10 @@ async function handleApi(req, res, url) {
     }
     log(db, activation.auditor.by, `activation_${decision}`, { activationId: activation.id, vin: activation.vin });
     await writeDb(db);
+    await notifyActivationDecision(db, activation, decision).catch(async (error) => {
+      log(db, "smtp", "activation_decision_email_failed", { activationId: activation.id, decision, error: error.message });
+      await writeDb(db).catch(() => null);
+    });
     return json(res, 200, activation);
   }
 
@@ -2515,7 +2819,7 @@ async function handleApi(req, res, url) {
 
 function serveStatic(req, res, url) {
   let filePath = url.pathname === "/" ? "/index.html" : url.pathname;
-  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/reports", "/admin/reports/cars", "/admin/reports/customers", "/admin/reports/qr", "/admin/reports/auditor", "/admin/reports/audit", "/auditor", "/qr", "/qr/new", "/qr/manage", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
+  if (["/admin", "/admin/import", "/admin/brands", "/admin/models", "/admin/security", "/admin/notifications", "/admin/reports", "/admin/reports/cars", "/admin/reports/customers", "/admin/reports/qr", "/admin/reports/auditor", "/admin/reports/audit", "/auditor", "/qr", "/qr/new", "/qr/manage", "/pdi", "/activate", "/status", "/login"].includes(filePath)) filePath = "/index.html";
   if (filePath.startsWith("/uploads/")) {
     const uploadPath = path.normalize(path.join(ROOT, filePath));
     if (!uploadPath.startsWith(UPLOAD_DIR)) return text(res, 403, "Forbidden");

@@ -1182,6 +1182,27 @@ video {
   background: linear-gradient(180deg, #f8fbff, #ffffff);
 }
 
+.smtp-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.smtp-toggle span {
+  font-weight: 700;
+}
+
+.smtp-toggle input {
+  width: auto;
+  margin: 0;
+}
+
 .security-shell {
   align-items: start;
 }
