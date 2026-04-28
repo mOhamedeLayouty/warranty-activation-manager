@@ -500,6 +500,8 @@ function renderTemplate(id) {
   app.className = id.replace("-view", "");
   app.innerHTML = "";
   app.append(document.querySelector(`#${id}`).content.cloneNode(true));
+  document.documentElement.classList.toggle("activate-route", id === "activate-view");
+  document.body.classList.toggle("activate-mode", id === "activate-view");
   renderPrimaryNav();
   renderAuthSlot();
 }
@@ -560,20 +562,14 @@ function renderCustomerStepper() {
   const stepper = document.querySelector("#customer-stepper");
   if (!stepper) return;
   stepper.innerHTML = CUSTOMER_STEPS.map(({ step, label, hint }) => `
-    <button class="wizard-stepper-item ${state.customerWizard.step === step ? "active" : ""} ${state.customerWizard.step > step ? "done" : ""}" type="button" data-goto-step="${step}">
+    <div class="wizard-stepper-item ${state.customerWizard.step === step ? "active" : ""} ${state.customerWizard.step > step ? "done" : ""}">
       <span class="wizard-stepper-index">${step}</span>
       <span class="wizard-stepper-copy">
         <strong>${label}</strong>
         <span>${hint}</span>
       </span>
-    </button>
+    </div>
   `).join("");
-  stepper.querySelectorAll("[data-goto-step]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const nextStep = Number(button.dataset.gotoStep);
-      if (nextStep <= state.customerWizard.step) setCustomerWizardStep(nextStep);
-    });
-  });
 }
 
 function renderCustomerWizardStep() {
@@ -3490,15 +3486,12 @@ async function activateView() {
   document.querySelector("#customer-step-1-next").addEventListener("click", async () => {
     if (await validateCustomerStep(1)) setCustomerWizardStep(2);
   });
-  document.querySelector("#customer-step-2-back").addEventListener("click", () => setCustomerWizardStep(1));
   document.querySelector("#customer-step-2-next").addEventListener("click", async () => {
     if (await validateCustomerStep(2)) setCustomerWizardStep(3);
   });
-  document.querySelector("#customer-step-3-back").addEventListener("click", () => setCustomerWizardStep(2));
   document.querySelector("#customer-step-3-next").addEventListener("click", async () => {
     if (await validateCustomerStep(3)) setCustomerWizardStep(4);
   });
-  document.querySelector("#customer-step-4-back").addEventListener("click", () => setCustomerWizardStep(3));
   document.querySelector("#doc-status").addEventListener("click", (event) => {
     const button = event.target.closest("[data-doc]");
     if (button) captureDocument(button.dataset.doc);

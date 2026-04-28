@@ -4,6 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>NexaQR | warranty Activator</title>
+    <script>
+      if (location.pathname === "/activate") document.documentElement.classList.add("activate-route");
+    </script>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -207,12 +210,6 @@
     </template>
 
     <template id="activate-view">
-      <section class="customer-hero">
-        <div class="pulse"></div>
-        <p class="eyebrow">Welcome</p>
-        <h1>Activate your warranty</h1>
-        <p>Move step by step. Each Next button checks the current fields and keeps your request open if something needs correction.</p>
-      </section>
       <section class="customer-shell">
         <div id="customer-stepper" class="wizard-stepper"></div>
         <section class="panel wizard-step" data-wizard-step="1">
@@ -272,7 +269,6 @@
             </div>
           </div>
           <div class="wizard-actions">
-            <button class="button" id="customer-step-2-back" type="button">Back</button>
             <button class="button primary" id="customer-step-2-next" type="button">Next</button>
           </div>
         </section>
@@ -304,7 +300,6 @@
             <input id="manual-doc-upload" type="file" accept="image/png,image/jpeg" />
           </div>
           <div class="wizard-actions">
-            <button class="button" id="customer-step-3-back" type="button">Back</button>
             <button class="button primary" id="customer-step-3-next" type="button">Next</button>
           </div>
         </section>
@@ -320,7 +315,6 @@
           <div id="customer-review-summary"></div>
           <div id="activation-result"></div>
           <div class="wizard-actions">
-            <button class="button" id="customer-step-4-back" type="button">Back</button>
             <button class="button primary" id="submit-activation" type="button">Submit activation request</button>
           </div>
         </section>

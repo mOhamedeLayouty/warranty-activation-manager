@@ -205,14 +205,22 @@ main {
 }
 
 main.activate {
-  padding-top: 18px;
+  min-height: 100vh;
+  padding: 0;
+  background: #f5f7fb;
+}
+
+html.activate-route .topbar,
+body.activate-mode .topbar {
+  display: none;
 }
 
 .customer-shell {
   display: grid;
   gap: 16px;
-  max-width: 980px;
-  margin: 0 auto;
+  width: 100%;
+  min-height: 100vh;
+  padding: 16px;
 }
 
 .wizard-stepper {
@@ -277,6 +285,7 @@ main.activate {
 .wizard-step {
   display: grid;
   gap: 16px;
+  margin: 0;
 }
 
 .wizard-step[hidden] {
@@ -1572,6 +1581,11 @@ pre {
 }
 
 @media (max-width: 780px) {
+  html.activate-route main,
+  body.activate-mode main {
+    padding: 0;
+  }
+
   .topbar {
     align-items: flex-start;
     flex-direction: column;
@@ -1585,6 +1599,10 @@ pre {
   .customer-hero {
     min-height: 360px;
     padding: 32px 22px;
+  }
+
+  .customer-shell {
+    padding: 12px;
   }
 
   .hero h1,
