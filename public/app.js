@@ -1275,7 +1275,10 @@ async function renderAdminSection(sectionKey) {
       button.addEventListener("click", () => setSmtpTemplateBodyTab(button.dataset.smtpBodyTab));
     });
     document.querySelector("#smtp-template-subject").addEventListener("input", queueSmtpTemplateAutosave);
-    document.querySelector("#smtp-template-text").addEventListener("input", queueSmtpTemplateAutosave);
+    document.querySelector("#smtp-template-text").addEventListener("input", () => {
+      syncSmtpTemplateHtmlFromText();
+      queueSmtpTemplateAutosave();
+    });
     document.querySelector("#smtp-template-html").addEventListener("input", queueSmtpTemplateAutosave);
     await refreshNotificationsPage();
     return;
@@ -2500,6 +2503,21 @@ function setSmtpTemplateBodyTab(tab, silent = false) {
   }
 }
 
+function plainTextToHtml(text) {
+  const escaped = escapeHtml(String(text || ""));
+  return escaped
+    .split(/\n\s*\n/g)
+    .map((block) => `<p>${block.replace(/\n/g, "<br>")}</p>`)
+    .join("") || "<p></p>";
+}
+
+function syncSmtpTemplateHtmlFromText() {
+  const text = document.querySelector("#smtp-template-text");
+  const html = document.querySelector("#smtp-template-html");
+  if (!text || !html) return;
+  html.value = plainTextToHtml(text.value);
+}
+
 async function loadSelectedSmtpTemplate() {
   if (state.smtpTemplateDirty) {
     if (state.smtpTemplateSaveTimer) clearTimeout(state.smtpTemplateSaveTimer);
@@ -2525,6 +2543,7 @@ async function saveNotificationsSettings() {
       ...(state.smtpSettingsData?.templates || {}),
     };
     const currentKey = document.querySelector("#smtp-template-key")?.value || "activationCreatedCustomer";
+    syncSmtpTemplateHtmlFromText();
     currentTemplates[currentKey] = {
       subject: document.querySelector("#smtp-template-subject")?.value || "",
       text: document.querySelector("#smtp-template-text")?.value || "",
@@ -2569,6 +2588,7 @@ async function saveNotificationsTemplate({ quiet = false } = {}) {
       ...(state.smtpSettingsData?.templates || {}),
     };
     const currentKey = document.querySelector("#smtp-template-key")?.value || "activationCreatedCustomer";
+    syncSmtpTemplateHtmlFromText();
     currentTemplates[currentKey] = {
       subject: document.querySelector("#smtp-template-subject")?.value || "",
       text: document.querySelector("#smtp-template-text")?.value || "",
