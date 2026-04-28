@@ -1223,6 +1223,12 @@ video {
   background: linear-gradient(90deg, var(--brand-dark), var(--brand));
 }
 
+.smtp-body-switch .button.pending {
+  color: var(--brand-dark);
+  border-color: rgba(111, 76, 245, 0.42);
+  background: var(--brand-soft);
+}
+
 .smtp-body-panel.hidden {
   display: none;
 }

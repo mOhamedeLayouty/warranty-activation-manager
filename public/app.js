@@ -19,6 +19,8 @@ const state = {
   auditorActivations: [],
   auditorModalActivation: null,
   smtpTemplateBodyTab: "text",
+  smtpTemplateDirty: false,
+  smtpTemplateSaveTimer: null,
 };
 
 const ROLE_LABELS = {
@@ -1241,6 +1243,7 @@ async function renderAdminSection(sectionKey) {
               <textarea id="smtp-template-html" rows="10" placeholder="HTML body"></textarea>
             </div>
           </div>
+          <p class="hint">Changes to the selected template body save automatically while you type. Use the button if you want to force a save now.</p>
           <div class="grid two compact">
             <div class="panel template-help">
               <h3>Available variables</h3>
@@ -1265,10 +1268,15 @@ async function renderAdminSection(sectionKey) {
     document.querySelector("#save-smtp-settings").addEventListener("click", saveNotificationsSettings);
     document.querySelector("#test-smtp-settings").addEventListener("click", testNotificationsEmail);
     document.querySelector("#save-smtp-template").addEventListener("click", saveNotificationsTemplate);
-    document.querySelector("#smtp-template-key").addEventListener("change", () => loadSelectedSmtpTemplate());
+    document.querySelector("#smtp-template-key").addEventListener("change", async () => {
+      await loadSelectedSmtpTemplate();
+    });
     document.querySelectorAll("[data-smtp-body-tab]").forEach((button) => {
       button.addEventListener("click", () => setSmtpTemplateBodyTab(button.dataset.smtpBodyTab));
     });
+    document.querySelector("#smtp-template-subject").addEventListener("input", queueSmtpTemplateAutosave);
+    document.querySelector("#smtp-template-text").addEventListener("input", queueSmtpTemplateAutosave);
+    document.querySelector("#smtp-template-html").addEventListener("input", queueSmtpTemplateAutosave);
     await refreshNotificationsPage();
     return;
   }
@@ -2453,6 +2461,8 @@ function renderSmtpTemplateEditor(templates, key) {
   if (subject) subject.value = template.subject || "";
   if (text) text.value = template.text || "";
   if (html) html.value = template.html || "";
+  state.smtpTemplateDirty = false;
+  document.querySelector("#save-smtp-template")?.classList.remove("pending");
   setSmtpTemplateBodyTab(state.smtpTemplateBodyTab || "text", true);
   if (vars) {
     vars.innerHTML = `
@@ -2490,9 +2500,22 @@ function setSmtpTemplateBodyTab(tab, silent = false) {
   }
 }
 
-function loadSelectedSmtpTemplate() {
+async function loadSelectedSmtpTemplate() {
+  if (state.smtpTemplateDirty) {
+    if (state.smtpTemplateSaveTimer) clearTimeout(state.smtpTemplateSaveTimer);
+    await saveNotificationsTemplate({ quiet: true }).catch(() => null);
+  }
   state.smtpTemplateKey = document.querySelector("#smtp-template-key")?.value || "activationCreatedCustomer";
   renderSmtpTemplateEditor(state.smtpSettingsData?.templates || {}, state.smtpTemplateKey);
+}
+
+function queueSmtpTemplateAutosave() {
+  state.smtpTemplateDirty = true;
+  document.querySelector("#save-smtp-template")?.classList.add("pending");
+  if (state.smtpTemplateSaveTimer) clearTimeout(state.smtpTemplateSaveTimer);
+  state.smtpTemplateSaveTimer = setTimeout(() => {
+    saveNotificationsTemplate({ quiet: true }).catch(() => null);
+  }, 800);
 }
 
 async function saveNotificationsSettings() {
@@ -2539,7 +2562,7 @@ async function saveNotificationsSettings() {
   }
 }
 
-async function saveNotificationsTemplate() {
+async function saveNotificationsTemplate({ quiet = false } = {}) {
   const result = document.querySelector("#smtp-template-result");
   try {
     const currentTemplates = {
@@ -2571,10 +2594,16 @@ async function saveNotificationsTemplate() {
       body: JSON.stringify(payload),
     });
     state.smtpSettingsData = data.smtp;
+    state.smtpTemplateDirty = false;
+    document.querySelector("#save-smtp-template")?.classList.remove("pending");
     if (result) {
-      result.innerHTML = card("Template saved", `<p>${SMTP_TEMPLATE_LABELS[currentKey] || currentKey} updated successfully.</p>`);
+      result.innerHTML = card(quiet ? "Template auto-saved" : "Template saved", `<p>${SMTP_TEMPLATE_LABELS[currentKey] || currentKey} updated successfully.</p>`);
     }
-    await refreshNotificationsPage();
+    if (quiet) {
+      renderSmtpTemplateEditor(state.smtpSettingsData?.templates || {}, state.smtpTemplateKey || currentKey);
+    } else {
+      await refreshNotificationsPage();
+    }
   } catch (error) {
     if (result) result.innerHTML = `<p class="error">${error.message}</p>`;
   }
