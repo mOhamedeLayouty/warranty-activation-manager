@@ -15,6 +15,9 @@ const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "0.0.0.0";
 const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
+const APP_BRAND = "Dynamics";
+const APP_SUB_BRAND = "warranty activator";
+const APP_TITLE = `${APP_BRAND} | ${APP_SUB_BRAND}`;
 const WHATSAPP_NUMBER = process.env.WHATSAPP_NUMBER || "201000000000";
 const WHATSAPP_VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || "";
 const WHATSAPP_APP_SECRET = process.env.WHATSAPP_APP_SECRET || "";
@@ -138,6 +141,8 @@ const DB_FILE = path.join(DATA_DIR, "db.json");
 const STORE_ID = "main";
 const pgPool = DATABASE_URL ? new Pool({ connectionString: DATABASE_URL }) : null;
 const rateBuckets = new Map();
+const clientPresence = new Map();
+const CLIENT_PRESENCE_TTL_MS = Math.max(15_000, Number(process.env.CLIENT_PRESENCE_TTL_MS || 45_000) || 45_000);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -179,7 +184,7 @@ function defaultStore() {
         allowInvalidCert: false,
         user: "",
         pass: "",
-        fromName: "NexaQR",
+        fromName: APP_BRAND,
         fromEmail: "",
         replyTo: "",
         auditorRecipients: "",
@@ -323,6 +328,8 @@ function rateLimitForRoute(pathname) {
   if (pathname === "/api/staff/login") return { limit: 10, windowMs: 60 * 1000 };
   if (pathname === "/api/whatsapp/webhook") return { limit: 60, windowMs: 60 * 1000 };
   if (pathname === "/api/customer/activation") return { limit: 20, windowMs: 60 * 1000 };
+  if (pathname === "/api/client/presence") return { limit: 1200, windowMs: 60 * 1000 };
+  if (pathname === "/api/local/presence/summary") return { limit: 600, windowMs: 60 * 1000 };
   return { limit: 240, windowMs: 60 * 1000 };
 }
 
@@ -469,7 +476,7 @@ function filteredAuditReport(db, filters = {}) {
 
 async function sendWorkbook(res, filename, sheets) {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "NexaQR";
+  workbook.creator = APP_BRAND;
   for (const sheet of sheets) {
     const worksheet = workbook.addWorksheet(sheet.name);
     worksheet.columns = sheet.columns;
@@ -683,6 +690,120 @@ function normalizeVin(value = "") {
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+function sanitizePresenceDeviceId(value = "") {
+  return String(value || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "")
+    .slice(0, 80);
+}
+
+function sanitizePresencePath(value = "") {
+  const text = String(value || "").trim().slice(0, 180);
+  if (!text) return "/";
+  return text.startsWith("/") ? text : "/";
+}
+
+function summarizePresencePage(pathname = "") {
+  if (pathname === "/") return "home";
+  if (pathname === "/activate") return "customer_activation";
+  if (pathname === "/status") return "customer_status";
+  if (pathname === "/login") return "staff_login";
+  if (pathname === "/auditor") return "auditor";
+  if (pathname === "/pdi") return "pdi";
+  if (pathname === "/qr" || pathname === "/qr/new") return "qr_generator";
+  if (pathname === "/qr/manage") return "qr_manage";
+  if (pathname === "/admin") return "admin_overview";
+  if (pathname.startsWith("/admin/reports")) return "admin_reports";
+  if (pathname.startsWith("/admin/")) return "admin";
+  return pathname.replace(/\//g, "_").replace(/^_+/, "") || "unknown";
+}
+
+function isLoopbackClient(req) {
+  const ip = clientIp(req);
+  return ip === "127.0.0.1"
+    || ip === "::1"
+    || ip === "::ffff:127.0.0.1"
+    || ip.startsWith("127.");
+}
+
+function pruneClientPresence(now = Date.now()) {
+  const cutoff = now - CLIENT_PRESENCE_TTL_MS;
+  for (const [deviceId, record] of clientPresence.entries()) {
+    if (Number(record.lastSeenMs || 0) < cutoff) clientPresence.delete(deviceId);
+  }
+}
+
+function getActiveClientPresence(now = Date.now()) {
+  pruneClientPresence(now);
+  return [...clientPresence.values()].sort((left, right) => {
+    return new Date(right.lastSeenAt || 0) - new Date(left.lastSeenAt || 0);
+  });
+}
+
+function recordClientPresence(req, db, payload = {}) {
+  const deviceId = sanitizePresenceDeviceId(payload.deviceId || "");
+  if (!deviceId) return null;
+  const event = String(payload.event || "heartbeat").trim().toLowerCase() === "leave" ? "leave" : "heartbeat";
+  const now = Date.now();
+  const nowAt = new Date(now).toISOString();
+  const pathname = sanitizePresencePath(payload.path || "/");
+  if (event === "leave") {
+    clientPresence.delete(deviceId);
+    return { deviceId, event: "leave", removed: true };
+  }
+  const sessionUser = getSessionUser(req, db);
+  const existing = clientPresence.get(deviceId) || {};
+  const actorType = sessionUser ? "staff" : "customer";
+  const record = {
+    deviceId,
+    actorType,
+    role: sessionUser?.role || "",
+    username: sessionUser?.username || "",
+    displayName: sessionUser?.displayName || "",
+    page: summarizePresencePage(pathname),
+    path: pathname,
+    userAgent: String(req.headers["user-agent"] || "").slice(0, 220),
+    ip: clientIp(req),
+    firstSeenAt: existing.firstSeenAt || nowAt,
+    lastSeenAt: nowAt,
+    lastSeenMs: now,
+  };
+  clientPresence.set(deviceId, record);
+  return record;
+}
+
+function clientPresenceSummary(now = Date.now()) {
+  const devices = getActiveClientPresence(now);
+  const byRole = {};
+  const byPage = {};
+  for (const device of devices) {
+    const roleKey = device.actorType === "staff" ? (device.role || "staff") : "customer";
+    byRole[roleKey] = (byRole[roleKey] || 0) + 1;
+    byPage[device.page] = (byPage[device.page] || 0) + 1;
+  }
+  return {
+    onlineDevices: devices.length,
+    staffDevices: devices.filter((device) => device.actorType === "staff").length,
+    customerDevices: devices.filter((device) => device.actorType !== "staff").length,
+    expiresAfterSeconds: Math.round(CLIENT_PRESENCE_TTL_MS / 1000),
+    byRole,
+    byPage,
+    devices: devices.map((device) => ({
+      deviceId: device.deviceId,
+      actorType: device.actorType,
+      role: device.role,
+      username: device.username,
+      displayName: device.displayName,
+      page: device.page,
+      path: device.path,
+      ip: device.ip,
+      firstSeenAt: device.firstSeenAt,
+      lastSeenAt: device.lastSeenAt,
+    })),
+    updatedAt: new Date(now).toISOString(),
+  };
 }
 
 function normalizeDateOnly(value = "") {
@@ -913,7 +1034,7 @@ function normalizeDb(db) {
     allowInvalidCert: Boolean(normalized.settings.smtp.allowInvalidCert),
     user: String(normalized.settings.smtp.user || "").trim(),
     pass: String(normalized.settings.smtp.pass || ""),
-    fromName: String(normalized.settings.smtp.fromName || "NexaQR").trim() || "NexaQR",
+    fromName: String(normalized.settings.smtp.fromName || APP_BRAND).trim() || APP_BRAND,
     fromEmail: String(normalized.settings.smtp.fromEmail || "").trim(),
     replyTo: String(normalized.settings.smtp.replyTo || "").trim(),
     auditorRecipients: String(normalized.settings.smtp.auditorRecipients || "").trim(),
@@ -1015,7 +1136,7 @@ function publicSmtpSettings(db) {
     allowInvalidCert: Boolean(smtp.allowInvalidCert),
     user: smtp.user || "",
     passSet: Boolean(smtp.pass),
-    fromName: smtp.fromName || "NexaQR",
+    fromName: smtp.fromName || APP_BRAND,
     fromEmail: smtp.fromEmail || "",
     replyTo: smtp.replyTo || "",
     auditorRecipients: smtp.auditorRecipients || "",
@@ -1117,7 +1238,7 @@ function isValidEmailAddress(value) {
 
 function smtpFromHeader(db) {
   const smtp = db.settings?.smtp || {};
-  const fromName = smtp.fromName || "NexaQR";
+  const fromName = smtp.fromName || APP_BRAND;
   const fromEmail = smtp.fromEmail || "";
   return fromEmail ? `"${fromName.replace(/"/g, "'")}" <${fromEmail}>` : fromName;
 }
@@ -2069,7 +2190,7 @@ function writeCertificatePdf(res, activation, car) {
   doc.pipe(res);
   doc.fontSize(22).text("Warranty Certificate", { align: "center" });
   doc.moveDown(0.5);
-  doc.fontSize(10).fillColor("#555").text("NexaQR | warranty Activator", { align: "center" });
+  doc.fontSize(10).fillColor("#555").text(APP_TITLE, { align: "center" });
   doc.moveDown(2);
 
   doc.fillColor("#111").fontSize(13);
@@ -2161,6 +2282,23 @@ async function handleApi(req, res, url) {
     return json(res, 200, { ok: true }, { "Set-Cookie": clearStaffCookie() });
   }
 
+  if (route === "/api/client/presence" && method === "POST") {
+    const payload = await readJson(req);
+    const record = recordClientPresence(req, db, payload);
+    if (!record) return json(res, 400, { error: "deviceId is required" });
+    return json(res, 200, {
+      ok: true,
+      deviceId: record.deviceId,
+      event: record.event || "heartbeat",
+      updatedAt: nowIso(),
+    });
+  }
+
+  if (route === "/api/local/presence/summary" && method === "GET") {
+    if (!isLoopbackClient(req)) return json(res, 403, { error: "Local access only" });
+    return json(res, 200, clientPresenceSummary());
+  }
+
   if (route === "/api/config" && method === "GET") {
     return json(res, 200, {
       publicBaseUrl: PUBLIC_BASE_URL,
@@ -2192,7 +2330,7 @@ async function handleApi(req, res, url) {
     db.mobileVerifications = (db.mobileVerifications || []).filter((item) => item.mobile !== mobile || item.verified);
     db.mobileVerifications.unshift(record);
     await writeDb(db);
-    const whatsappText = encodeURIComponent(`NexaQR OTP ${code}`);
+    const whatsappText = encodeURIComponent(`${APP_BRAND} OTP ${code}`);
     return json(res, 201, {
       verificationId,
       code,
@@ -2239,7 +2377,7 @@ async function handleApi(req, res, url) {
       allowInvalidCert: Boolean(payload.allowInvalidCert),
       user: String(payload.user || "").trim(),
       pass: String(payload.pass || db.settings.smtp?.pass || ""),
-      fromName: String(payload.fromName || "NexaQR").trim() || "NexaQR",
+      fromName: String(payload.fromName || APP_BRAND).trim() || APP_BRAND,
       fromEmail: String(payload.fromEmail || "").trim(),
       replyTo: String(payload.replyTo || "").trim(),
       auditorRecipients: String(payload.auditorRecipients || "").trim(),
@@ -2260,9 +2398,9 @@ async function handleApi(req, res, url) {
     try {
       const result = await sendAppMail(db, {
         to: recipient,
-        subject: "NexaQR SMTP test",
-        text: "This is a test email from NexaQR.",
-        html: "<p>This is a test email from <strong>NexaQR</strong>.</p>",
+        subject: `${APP_BRAND} SMTP test`,
+        text: `This is a test email from ${APP_BRAND}.`,
+        html: `<p>This is a test email from <strong>${APP_BRAND}</strong>.</p>`,
       });
       if (result?.skipped) return json(res, 400, { error: "SMTP is not enabled or not configured yet" });
     } catch (error) {
@@ -3414,7 +3552,7 @@ async function start() {
   });
 
   server.listen(PORT, HOST, () => {
-    console.log(`NexaQR running at http://${HOST}:${PORT}`);
+    console.log(`${APP_BRAND} running at http://${HOST}:${PORT}`);
     console.log(`Public base URL: ${PUBLIC_BASE_URL}`);
     console.log(`Storage: ${pgPool ? "PostgreSQL" : "JSON file"}`);
   });

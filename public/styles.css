@@ -60,12 +60,10 @@ a {
 }
 
 .brand-mark {
-  font-size: 20px;
-  letter-spacing: 0;
-  background: linear-gradient(90deg, var(--brand-dark), var(--brand), var(--sky), var(--accent));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  display: block;
+  width: auto;
+  height: 20px;
+  max-width: none;
 }
 
 .brand-sub {

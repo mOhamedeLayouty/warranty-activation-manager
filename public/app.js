@@ -15,6 +15,8 @@ const state = {
   qrPrintTasks: [],
   qrSelection: [],
   sessionSyncTimer: null,
+  presenceTimer: null,
+  presenceDeviceId: "",
   adminSidebarOpen: false,
   reportPage: "home",
   auditorActivations: [],
@@ -260,6 +262,7 @@ const SMTP_TEMPLATE_VARS = [
   { variable: "{{warrantyCertificateDownloadLinkHtml}}", description: "Friendly HTML link for the warranty certificate download." },
   { variable: "{{ownerManualDownloadLinkHtml}}", description: "Friendly HTML link for the owner manual download." },
 ];
+const CLIENT_PRESENCE_INTERVAL_MS = 15_000;
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
@@ -280,6 +283,74 @@ async function api(path, options = {}) {
     throw error;
   }
   return data;
+}
+
+function createPresenceDeviceId() {
+  if (window.crypto?.randomUUID) return `dev_${window.crypto.randomUUID().replace(/-/g, "")}`;
+  return `dev_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+}
+
+function getPresenceDeviceId() {
+  if (state.presenceDeviceId) return state.presenceDeviceId;
+  const storageKey = "wamPresenceDeviceId";
+  let deviceId = "";
+  try {
+    deviceId = localStorage.getItem(storageKey) || "";
+    if (!deviceId) {
+      deviceId = createPresenceDeviceId();
+      localStorage.setItem(storageKey, deviceId);
+    }
+  } catch {
+    deviceId = state.presenceDeviceId || createPresenceDeviceId();
+  }
+  state.presenceDeviceId = deviceId;
+  return deviceId;
+}
+
+function currentPresencePayload(event = "heartbeat") {
+  return {
+    deviceId: getPresenceDeviceId(),
+    event,
+    path: location.pathname || "/",
+  };
+}
+
+async function sendPresence(event = "heartbeat", { allowBeacon = false } = {}) {
+  const payload = currentPresencePayload(event);
+  if (!payload.deviceId) return;
+  const body = JSON.stringify(payload);
+  try {
+    if (allowBeacon && navigator.sendBeacon) {
+      const blob = new Blob([body], { type: "application/json" });
+      navigator.sendBeacon("/api/client/presence", blob);
+      return;
+    }
+    await fetch("/api/client/presence", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body,
+      keepalive: event !== "heartbeat",
+    });
+  } catch {}
+}
+
+function stopPresenceTracking({ notifyLeave = false } = {}) {
+  if (state.presenceTimer) {
+    clearInterval(state.presenceTimer);
+    state.presenceTimer = null;
+  }
+  if (notifyLeave) sendPresence("leave", { allowBeacon: true });
+}
+
+function startPresenceTracking() {
+  if (document.hidden) return;
+  if (state.presenceTimer) clearInterval(state.presenceTimer);
+  sendPresence("heartbeat").catch(() => null);
+  state.presenceTimer = setInterval(() => {
+    if (document.hidden) return;
+    sendPresence("heartbeat").catch(() => null);
+  }, CLIENT_PRESENCE_INTERVAL_MS);
 }
 
 function getStaffAuth() {
@@ -315,6 +386,7 @@ function setSessionUser(user) {
   }
   renderAuthSlot();
   renderPrimaryNav();
+  sendPresence("heartbeat").catch(() => null);
 }
 
 async function fetchSessionUser() {
@@ -4393,6 +4465,7 @@ async function route() {
   await loadConfig();
   if (state.session) await refreshSessionUser({ reroute: false });
   const path = location.pathname;
+  startPresenceTracking();
   const current = state.session;
   const adminSectionForPath = {
     "/admin": "overview",
@@ -4429,10 +4502,19 @@ async function route() {
 
 window.addEventListener("popstate", route);
 window.addEventListener("focus", () => {
+  startPresenceTracking();
   if (state.session) refreshSessionUser({ reroute: true }).catch(() => null);
 });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && state.session) refreshSessionUser({ reroute: true }).catch(() => null);
+  if (document.hidden) {
+    stopPresenceTracking({ notifyLeave: true });
+    return;
+  }
+  startPresenceTracking();
+  if (state.session) refreshSessionUser({ reroute: true }).catch(() => null);
+});
+window.addEventListener("pagehide", () => {
+  stopPresenceTracking({ notifyLeave: true });
 });
 route().catch((error) => {
   app.innerHTML = `<p class="error">${error.message}</p>`;
