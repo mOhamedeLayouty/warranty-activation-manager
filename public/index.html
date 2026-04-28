@@ -211,66 +211,119 @@
         <div class="pulse"></div>
         <p class="eyebrow">Welcome</p>
         <h1>Activate your warranty</h1>
-        <p>Confirm your car, scan documents, verify WhatsApp, and submit for approval.</p>
+        <p>Move step by step. Each Next button checks the current fields and keeps your request open if something needs correction.</p>
       </section>
-      <section class="panel">
-        <h2>1. Find Your Car</h2>
-        <div class="form-grid">
-          <div>
-            <label>QR token</label>
-            <input id="customer-token" placeholder="Auto-filled from QR link if available" />
-            <button class="button" id="scan-customer-qr">Scan QR with camera</button>
-            <label>Or upload QR image</label>
-            <input id="upload-customer-qr" type="file" accept="image/png,image/jpeg" />
+      <section class="customer-shell">
+        <div id="customer-stepper" class="wizard-stepper"></div>
+        <section class="panel wizard-step" data-wizard-step="1">
+          <div class="wizard-step-head">
+            <div>
+              <p class="eyebrow">Step 1</p>
+              <h2>Find your car</h2>
+              <p class="hint">Verify the QR token first. Use the VIN only if the QR is missing.</p>
+            </div>
           </div>
-          <div>
-            <label>VIN fallback</label>
-            <input id="customer-vin-lookup" placeholder="Use only if QR is missing" />
+          <div id="customer-step-1-error" class="step-error"></div>
+          <div class="form-grid two-up">
+            <div class="field">
+              <label>QR token</label>
+              <input id="customer-token" placeholder="Auto-filled from QR link if available" />
+              <p id="customer-token-error" class="field-error"></p>
+              <button class="button" id="scan-customer-qr" type="button">Scan QR with camera</button>
+              <label>Or upload QR image</label>
+              <input id="upload-customer-qr" type="file" accept="image/png,image/jpeg" />
+            </div>
+            <div class="field">
+              <label>VIN fallback</label>
+              <input id="customer-vin-lookup" placeholder="Use only if QR is missing" />
+              <p id="customer-vin-error" class="field-error"></p>
+            </div>
           </div>
-        </div>
-        <button class="button primary" id="lookup-car">Verify car</button>
-        <div id="car-card"></div>
-      </section>
-      <section class="panel">
-        <h2>2. Customer Data</h2>
-        <div class="form-grid">
-          <input id="customer-name" placeholder="Full name" />
-          <input id="customer-phone" placeholder="WhatsApp phone number" />
-          <input id="customer-email" placeholder="Email optional" />
-        </div>
-      </section>
-      <section class="panel">
-        <h2>3. Scan Documents</h2>
-        <p class="hint">Use camera capture for the MVP. The app stores images locally and sends them to OCR/manual review.</p>
-        <div class="scanner">
-          <video id="camera" autoplay playsinline></video>
-          <canvas id="snapshot" hidden></canvas>
-          <div class="scan-frame"></div>
-        </div>
-        <div class="actions wrap">
-          <button class="button" data-doc="national_id_front">National ID front</button>
-          <button class="button" data-doc="national_id_back">National ID back</button>
-          <button class="button" data-doc="car_license_front">License front</button>
-          <button class="button" data-doc="car_license_back">License back</button>
-          <button class="button" data-doc="invoice">Invoice</button>
-        </div>
-        <div class="upload-fallback">
-          <label>Manual upload fallback</label>
-          <select id="upload-doc-type">
-            <option value="national_id_front">National ID front</option>
-            <option value="national_id_back">National ID back</option>
-            <option value="car_license_front">License front</option>
-            <option value="car_license_back">License back</option>
-            <option value="invoice">Invoice</option>
-          </select>
-          <input id="manual-doc-upload" type="file" accept="image/png,image/jpeg" />
-        </div>
-        <div id="doc-status" class="chips"></div>
-      </section>
-      <section class="panel">
-        <h2>4. Submit and Verify WhatsApp</h2>
-        <button class="button primary" id="submit-activation">Submit activation request</button>
-        <div id="activation-result"></div>
+          <div id="car-card"></div>
+          <div class="wizard-actions">
+            <span class="wizard-help">Next verifies the car and keeps the request draft on screen.</span>
+            <button class="button primary" id="customer-step-1-next" type="button">Next</button>
+          </div>
+        </section>
+        <section class="panel wizard-step" data-wizard-step="2">
+          <div class="wizard-step-head">
+            <div>
+              <p class="eyebrow">Step 2</p>
+              <h2>Customer data</h2>
+              <p class="hint">Enter the customer details exactly as they should appear in the request.</p>
+            </div>
+          </div>
+          <div id="customer-step-2-error" class="step-error"></div>
+          <div class="form-grid two-up">
+            <div class="field">
+              <label>Full name</label>
+              <input id="customer-name" placeholder="Full name" />
+              <p id="customer-name-error" class="field-error"></p>
+            </div>
+            <div class="field">
+              <label>WhatsApp phone</label>
+              <input id="customer-phone" placeholder="WhatsApp phone number" />
+              <p id="customer-phone-error" class="field-error"></p>
+            </div>
+            <div class="field full-span">
+              <label>Email</label>
+              <input id="customer-email" placeholder="Email optional" />
+              <p id="customer-email-error" class="field-error"></p>
+            </div>
+          </div>
+          <div class="wizard-actions">
+            <button class="button" id="customer-step-2-back" type="button">Back</button>
+            <button class="button primary" id="customer-step-2-next" type="button">Next</button>
+          </div>
+        </section>
+        <section class="panel wizard-step" data-wizard-step="3">
+          <div class="wizard-step-head">
+            <div>
+              <p class="eyebrow">Step 3</p>
+              <h2>Scan documents</h2>
+              <p class="hint">Capture each required photo. The request stays here until all documents are present.</p>
+            </div>
+          </div>
+          <div id="customer-step-3-error" class="step-error"></div>
+          <div class="scanner">
+            <video id="camera" autoplay playsinline></video>
+            <canvas id="snapshot" hidden></canvas>
+            <div class="scan-frame"></div>
+          </div>
+          <div id="customer-doc-error" class="field-error"></div>
+          <div id="doc-status" class="doc-grid"></div>
+          <div class="upload-fallback">
+            <label>Manual upload fallback</label>
+            <select id="upload-doc-type">
+              <option value="national_id_front">National ID front</option>
+              <option value="national_id_back">National ID back</option>
+              <option value="car_license_front">License front</option>
+              <option value="car_license_back">License back</option>
+              <option value="invoice">Invoice</option>
+            </select>
+            <input id="manual-doc-upload" type="file" accept="image/png,image/jpeg" />
+          </div>
+          <div class="wizard-actions">
+            <button class="button" id="customer-step-3-back" type="button">Back</button>
+            <button class="button primary" id="customer-step-3-next" type="button">Next</button>
+          </div>
+        </section>
+        <section class="panel wizard-step" data-wizard-step="4">
+          <div class="wizard-step-head">
+            <div>
+              <p class="eyebrow">Step 4</p>
+              <h2>Review and submit</h2>
+              <p class="hint">Check the summary below, then submit the activation request.</p>
+            </div>
+          </div>
+          <div id="customer-step-4-error" class="step-error"></div>
+          <div id="customer-review-summary"></div>
+          <div id="activation-result"></div>
+          <div class="wizard-actions">
+            <button class="button" id="customer-step-4-back" type="button">Back</button>
+            <button class="button primary" id="submit-activation" type="button">Submit activation request</button>
+          </div>
+        </section>
       </section>
     </template>
 

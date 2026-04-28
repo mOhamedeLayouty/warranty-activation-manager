@@ -18,6 +18,15 @@ const state = {
   reportPage: "home",
   auditorActivations: [],
   auditorModalActivation: null,
+  customerWizard: {
+    step: 1,
+    errors: {
+      1: {},
+      2: {},
+      3: {},
+      4: {},
+    },
+  },
   smtpTemplateBodyTab: "text",
   smtpTemplateDirty: false,
   smtpTemplateSaveTimer: null,
@@ -62,6 +71,15 @@ const DOC_LABELS = {
   car_license_back: "Car license back",
   invoice: "Buying invoice",
 };
+
+const CUSTOMER_STEPS = [
+  { step: 1, label: "Find car", hint: "Verify QR token or VIN" },
+  { step: 2, label: "Customer data", hint: "Name and phone" },
+  { step: 3, label: "Documents", hint: "Capture required photos" },
+  { step: 4, label: "Review", hint: "Submit the request" },
+];
+
+const CUSTOMER_REQUIRED_DOCS = Object.keys(DOC_LABELS);
 
 const PERMISSION_LABELS = {
   "admin.overview": "Admin overview",
@@ -502,6 +520,201 @@ function table(rows, columns) {
 
 function card(title, body) {
   return `<div class="card"><h3>${title}</h3>${body}</div>`;
+}
+
+function customerStepSelector(step) {
+  return `[data-wizard-step="${step}"]`;
+}
+
+function customerFieldValue(selector) {
+  return document.querySelector(selector)?.value.trim() || "";
+}
+
+function setCustomerFieldError(selector, message) {
+  const el = document.querySelector(selector);
+  if (el) el.textContent = message || "";
+}
+
+function customerErrorsForStep(step) {
+  return state.customerWizard.errors[step] || {};
+}
+
+function clearCustomerStepErrors(step) {
+  state.customerWizard.errors[step] = {};
+}
+
+function clearCustomerWizardErrors() {
+  state.customerWizard.errors = { 1: {}, 2: {}, 3: {}, 4: {} };
+}
+
+function customerEmailIsValid(value) {
+  return !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function customerPhoneIsValid(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length >= 10;
+}
+
+function renderCustomerStepper() {
+  const stepper = document.querySelector("#customer-stepper");
+  if (!stepper) return;
+  stepper.innerHTML = CUSTOMER_STEPS.map(({ step, label, hint }) => `
+    <button class="wizard-stepper-item ${state.customerWizard.step === step ? "active" : ""} ${state.customerWizard.step > step ? "done" : ""}" type="button" data-goto-step="${step}">
+      <span class="wizard-stepper-index">${step}</span>
+      <span class="wizard-stepper-copy">
+        <strong>${label}</strong>
+        <span>${hint}</span>
+      </span>
+    </button>
+  `).join("");
+  stepper.querySelectorAll("[data-goto-step]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const nextStep = Number(button.dataset.gotoStep);
+      if (nextStep <= state.customerWizard.step) setCustomerWizardStep(nextStep);
+    });
+  });
+}
+
+function renderCustomerWizardStep() {
+  document.querySelectorAll("[data-wizard-step]").forEach((section) => {
+    section.hidden = Number(section.dataset.wizardStep) !== state.customerWizard.step;
+  });
+  renderCustomerStepper();
+  renderCustomerStepErrors();
+  if (state.customerWizard.step === 3) ensureCustomerCamera();
+  if (state.customerWizard.step === 3) renderDocStatus();
+  if (state.customerWizard.step === 4) renderCustomerReview();
+}
+
+function setCustomerWizardStep(step) {
+  state.customerWizard.step = step;
+  renderCustomerWizardStep();
+  const stepPanel = document.querySelector(customerStepSelector(step));
+  stepPanel?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderCustomerStepErrors() {
+  const step1 = customerErrorsForStep(1);
+  const step2 = customerErrorsForStep(2);
+  const step3 = customerErrorsForStep(3);
+  const step4 = customerErrorsForStep(4);
+
+  setCustomerFieldError("#customer-token-error", step1.token || "");
+  setCustomerFieldError("#customer-vin-error", step1.vin || "");
+  setCustomerFieldError("#customer-name-error", step2.name || "");
+  setCustomerFieldError("#customer-phone-error", step2.phone || "");
+  setCustomerFieldError("#customer-email-error", step2.email || "");
+  setCustomerFieldError("#customer-doc-error", step3.general || "");
+  renderDocStatus(step3.docs || {});
+
+  const step1CardError = document.querySelector("#customer-step-1-error");
+  if (step1CardError) step1CardError.textContent = step1.general || "";
+  const step2CardError = document.querySelector("#customer-step-2-error");
+  if (step2CardError) step2CardError.textContent = step2.general || "";
+  const step3CardError = document.querySelector("#customer-step-3-error");
+  if (step3CardError) step3CardError.textContent = step3.general || "";
+  const step4CardError = document.querySelector("#customer-step-4-error");
+  if (step4CardError) step4CardError.textContent = step4.general || "";
+}
+
+function renderCustomerReview() {
+  const summary = document.querySelector("#customer-review-summary");
+  if (!summary) return;
+  if (!state.car) {
+    summary.innerHTML = `<p class="error">Verify the car before review.</p>`;
+    return;
+  }
+  const docs = CUSTOMER_REQUIRED_DOCS.map((docType) => {
+    const ok = Boolean(state.documents[docType]);
+    return `<li><strong>${DOC_LABELS[docType]}:</strong> <span class="${ok ? "ok" : "error"}">${ok ? "Captured" : "Missing"}</span></li>`;
+  }).join("");
+  summary.innerHTML = `
+    <div class="review-grid">
+      <div>
+        <h3>Car</h3>
+        <p><strong>VIN:</strong> ${escapeHtml(state.car.vin)}</p>
+        <p><strong>Vehicle:</strong> ${escapeHtml([state.car.brand, state.car.model, state.car.year].filter(Boolean).join(" "))}</p>
+        <p><strong>Color:</strong> ${escapeHtml(state.car.color || "—")}</p>
+      </div>
+      <div>
+        <h3>Customer</h3>
+        <p><strong>Name:</strong> ${escapeHtml(customerFieldValue("#customer-name") || "—")}</p>
+        <p><strong>Phone:</strong> ${escapeHtml(customerFieldValue("#customer-phone") || "—")}</p>
+        <p><strong>Email:</strong> ${escapeHtml(customerFieldValue("#customer-email") || "—")}</p>
+      </div>
+      <div class="full-span">
+        <h3>Documents</h3>
+        <ul class="review-list">${docs}</ul>
+      </div>
+    </div>
+  `;
+}
+
+async function validateCustomerStep(step) {
+  clearCustomerStepErrors(step);
+  if (step === 1) {
+    const token = customerFieldValue("#customer-token");
+    const vin = customerFieldValue("#customer-vin-lookup");
+    if (!token && !vin) {
+      state.customerWizard.errors[1] = {
+        token: "Enter a QR token or VIN.",
+        vin: "Enter a QR token or VIN.",
+        general: "Verify the car before moving to the next step.",
+      };
+      renderCustomerStepErrors();
+      return false;
+    }
+    const lookupSucceeded = await lookupCar();
+    if (!lookupSucceeded) return false;
+    return true;
+  }
+  if (step === 2) {
+    const name = customerFieldValue("#customer-name");
+    const phone = customerFieldValue("#customer-phone");
+    const email = customerFieldValue("#customer-email");
+    const errors = {};
+    if (!name) errors.name = "Customer name is required.";
+    if (!phone) errors.phone = "WhatsApp phone number is required.";
+    else if (!customerPhoneIsValid(phone)) errors.phone = "Enter a valid phone number.";
+    if (email && !customerEmailIsValid(email)) errors.email = "Enter a valid email address.";
+    if (Object.keys(errors).length) {
+      errors.general = "Fix the highlighted customer fields before continuing.";
+      state.customerWizard.errors[2] = errors;
+      renderCustomerStepErrors();
+      return false;
+    }
+    return true;
+  }
+  if (step === 3) {
+    const errors = {};
+    const docErrors = {};
+    CUSTOMER_REQUIRED_DOCS.forEach((docType) => {
+      if (!state.documents[docType]) docErrors[docType] = "Capture this document before continuing.";
+    });
+    if (Object.keys(docErrors).length) {
+      errors.docs = docErrors;
+      errors.general = "Capture all required documents before continuing.";
+      state.customerWizard.errors[3] = errors;
+      renderCustomerStepErrors();
+      return false;
+    }
+    return true;
+  }
+  return true;
+}
+
+function buildActivationPayload() {
+  return {
+    vin: state.car.vin,
+    token: state.token,
+    customer: {
+      name: customerFieldValue("#customer-name"),
+      phone: customerFieldValue("#customer-phone"),
+      email: customerFieldValue("#customer-email"),
+    },
+    documents: state.documents,
+  };
 }
 
 function escapeHtml(value) {
@@ -3255,19 +3468,52 @@ async function activateView() {
   const token = params.get("t") || "";
   state.token = token;
   document.querySelector("#customer-token").value = token;
-  document.querySelector("#lookup-car").addEventListener("click", lookupCar);
+  [
+    "#customer-token",
+    "#customer-vin-lookup",
+    "#customer-name",
+    "#customer-phone",
+    "#customer-email",
+  ].forEach((selector) => {
+    document.querySelector(selector)?.addEventListener("input", () => {
+      if (selector === "#customer-token" || selector === "#customer-vin-lookup") {
+        state.car = null;
+        clearCustomerStepErrors(1);
+        document.querySelector("#car-card").innerHTML = "";
+      }
+      if (selector === "#customer-name" || selector === "#customer-phone" || selector === "#customer-email") {
+        clearCustomerStepErrors(2);
+      }
+      renderCustomerStepErrors();
+    });
+  });
+  document.querySelector("#customer-step-1-next").addEventListener("click", async () => {
+    if (await validateCustomerStep(1)) setCustomerWizardStep(2);
+  });
+  document.querySelector("#customer-step-2-back").addEventListener("click", () => setCustomerWizardStep(1));
+  document.querySelector("#customer-step-2-next").addEventListener("click", async () => {
+    if (await validateCustomerStep(2)) setCustomerWizardStep(3);
+  });
+  document.querySelector("#customer-step-3-back").addEventListener("click", () => setCustomerWizardStep(2));
+  document.querySelector("#customer-step-3-next").addEventListener("click", async () => {
+    if (await validateCustomerStep(3)) setCustomerWizardStep(4);
+  });
+  document.querySelector("#customer-step-4-back").addEventListener("click", () => setCustomerWizardStep(3));
+  document.querySelector("#doc-status").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-doc]");
+    if (button) captureDocument(button.dataset.doc);
+  });
   document.querySelector("#scan-customer-qr").addEventListener("click", async () => {
     await scanQrToInput("#customer-token");
-    await lookupCar();
   });
   decodeQrFromFileInput("#upload-customer-qr", "#customer-token", lookupCar);
   document.querySelector("#submit-activation").addEventListener("click", submitActivation);
-  document.querySelectorAll("[data-doc]").forEach((button) => {
-    button.addEventListener("click", () => captureDocument(button.dataset.doc));
-  });
   document.querySelector("#manual-doc-upload").addEventListener("change", handleManualUpload);
-  await startCamera();
+  renderCustomerStepper();
+  renderCustomerStepErrors();
+  renderDocStatus();
   if (token) await lookupCar();
+  setCustomerWizardStep(1);
 }
 
 function handleManualUpload(event) {
@@ -3281,15 +3527,28 @@ function handleManualUpload(event) {
   const reader = new FileReader();
   reader.onload = () => {
     state.documents[docType] = reader.result;
+    const docErrors = customerErrorsForStep(3).docs || {};
+    if (docErrors[docType]) {
+      delete docErrors[docType];
+      state.customerWizard.errors[3] = Object.keys(docErrors).length
+        ? {
+            ...customerErrorsForStep(3),
+            docs: docErrors,
+          }
+        : {};
+    }
     renderDocStatus();
+    renderCustomerStepErrors();
     event.target.value = "";
   };
   reader.readAsDataURL(file);
 }
 
 async function lookupCar() {
-  const token = document.querySelector("#customer-token").value.trim();
-  const vin = document.querySelector("#customer-vin-lookup").value.trim();
+  const token = customerFieldValue("#customer-token");
+  const vin = customerFieldValue("#customer-vin-lookup");
+  state.customerWizard.errors[1] = {};
+  renderCustomerStepErrors();
   try {
     const qs = token ? `token=${encodeURIComponent(token)}` : `vin=${encodeURIComponent(vin)}`;
     const result = await api(`/api/customer/lookup?${qs}`);
@@ -3301,8 +3560,17 @@ async function lookupCar() {
       <p><strong>Color:</strong> ${result.car.color}</p>
       <p><strong>Engine:</strong> ${result.car.engineNumber}</p>
     `);
+    return true;
   } catch (error) {
+    state.car = null;
+    state.customerWizard.errors[1] = {
+      token: token ? error.message : "",
+      vin: !token && vin ? error.message : "",
+      general: error.message,
+    };
+    renderCustomerStepErrors();
     document.querySelector("#car-card").innerHTML = `<p class="error">${error.message}</p>`;
+    return false;
   }
 }
 
@@ -3316,7 +3584,9 @@ async function startCamera() {
     });
     video.srcObject = state.cameraStream;
   } catch {
-    document.querySelector(".scanner").insertAdjacentHTML("beforeend", "<p class='error'>Camera unavailable. Use a browser with camera permission.</p>");
+    if (!document.querySelector(".scanner .camera-error")) {
+      document.querySelector(".scanner").insertAdjacentHTML("beforeend", "<p class='error camera-error'>Camera unavailable. Use a browser with camera permission.</p>");
+    }
   }
 }
 
@@ -3332,36 +3602,65 @@ function captureDocument(docType) {
   const ctx = canvas.getContext("2d");
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
   state.documents[docType] = canvas.toDataURL("image/jpeg", 0.82);
+  const docErrors = customerErrorsForStep(3).docs || {};
+  if (docErrors[docType]) {
+    delete docErrors[docType];
+    state.customerWizard.errors[3] = Object.keys(docErrors).length
+      ? {
+          ...customerErrorsForStep(3),
+          docs: docErrors,
+        }
+      : {};
+  }
   renderDocStatus();
+  renderCustomerStepErrors();
 }
 
-function renderDocStatus() {
-  document.querySelector("#doc-status").innerHTML = Object.keys(DOC_LABELS).map((key) => {
-    const ok = state.documents[key];
-    return `<span class="chip">${ok ? "✓" : "○"} ${DOC_LABELS[key]}</span>`;
+function ensureCustomerCamera() {
+  if (state.cameraStream) return;
+  startCamera();
+}
+
+function renderDocStatus(errors = {}) {
+  const container = document.querySelector("#doc-status");
+  if (!container) return;
+  container.innerHTML = CUSTOMER_REQUIRED_DOCS.map((key) => {
+    const ok = Boolean(state.documents[key]);
+    const error = errors[key] || "";
+    return `
+      <button class="doc-card ${ok ? "ready" : ""} ${error ? "error-state" : ""}" type="button" data-doc="${key}">
+        <span class="doc-card-head">
+          <strong>${DOC_LABELS[key]}</strong>
+          <span class="chip">${ok ? "Captured" : "Required"}</span>
+        </span>
+        <span class="doc-card-copy">${error || (ok ? "Tap to recapture" : "Tap to capture")}</span>
+      </button>
+    `;
   }).join("");
 }
 
 async function submitActivation() {
-  if (!state.car) {
-    alert("Verify the car first.");
+  const carOk = await validateCustomerStep(1);
+  const customerOk = await validateCustomerStep(2);
+  const docsOk = await validateCustomerStep(3);
+  if (!carOk) {
+    setCustomerWizardStep(1);
+    return;
+  }
+  if (!customerOk) {
+    setCustomerWizardStep(2);
+    return;
+  }
+  if (!docsOk) {
+    setCustomerWizardStep(3);
     return;
   }
   try {
-    const payload = {
-      vin: state.car.vin,
-      token: state.token,
-      customer: {
-        name: document.querySelector("#customer-name").value,
-        phone: document.querySelector("#customer-phone").value,
-        email: document.querySelector("#customer-email").value,
-      },
-      documents: state.documents,
-    };
     const result = await api("/api/customer/activation", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: JSON.stringify(buildActivationPayload()),
     });
+    setCustomerWizardStep(4);
     document.querySelector("#activation-result").innerHTML = card("WhatsApp verification", `
       <p>Your activation request was created.</p>
       <p><strong>Activation ID:</strong> ${result.activation.id}</p>
