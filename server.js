@@ -156,7 +156,9 @@ function defaultStore() {
   return {
     cars: [],
     qrTokens: [],
+    qrPrintTasks: [],
     activations: [],
+    mobileVerifications: [],
     auditLog: [],
     manuals: [
       {
@@ -634,6 +636,29 @@ function normalizeDigits(value = "") {
   });
 }
 
+function normalizeMobileNumber(value = "") {
+  return normalizeDigits(value).replace(/\D/g, "");
+}
+
+function mobileNumbersMatch(left = "", right = "") {
+  const a = normalizeMobileNumber(left);
+  const b = normalizeMobileNumber(right);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const stripPrefix = (value) => value.replace(/^00/, "").replace(/^0+/, "");
+  const aCompact = stripPrefix(a);
+  const bCompact = stripPrefix(b);
+  if (aCompact === bCompact) return true;
+  if (aCompact.endsWith(bCompact) || bCompact.endsWith(aCompact)) return true;
+  return a.endsWith(b) || b.endsWith(a);
+}
+
+function extractOtpCode(value = "") {
+  const text = String(value || "").trim();
+  const match = text.match(/\b(\d{6})\b/);
+  return match ? match[1] : "";
+}
+
 function normalizeArabic(value = "") {
   return normalizeDigits(value)
     .replace(/[أإآ]/g, "ا")
@@ -658,6 +683,150 @@ function normalizeVin(value = "") {
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+function normalizeDateOnly(value = "") {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const direct = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (direct) return direct[1];
+  const parsed = new Date(text);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toISOString().slice(0, 10);
+}
+
+function getCustomerWhatsappStatus(activation = {}) {
+  if (activation.whatsapp?.verified) {
+    return { state: "verified", label: "verified" };
+  }
+  if (activation.status === "pending_whatsapp_verification") {
+    return { state: "pending", label: "pending" };
+  }
+  if (activation.status === "whatsapp_expired") {
+    return { state: "expired", label: "expired" };
+  }
+  return { state: "not_recorded", label: "not recorded" };
+}
+
+function normalizeMobileVerificationRecord(record = {}) {
+  const mobile = normalizeMobileNumber(record.mobile || record.phone || "");
+  return {
+    ...record,
+    id: String(record.id || uid("mvr_")),
+    mobile,
+    code: String(record.code || ""),
+    verified: Boolean(record.verified),
+    verifiedAt: String(record.verifiedAt || ""),
+    expiresAt: String(record.expiresAt || ""),
+    language: String(record.language || "en"),
+    activationId: String(record.activationId || ""),
+    consumedAt: String(record.consumedAt || ""),
+    createdAt: record.createdAt || nowIso(),
+    updatedAt: record.updatedAt || record.createdAt || nowIso(),
+  };
+}
+
+function normalizeQrPrintTask(task = {}) {
+  const createdAt = task.createdAt || nowIso();
+  const allowedStatuses = new Set(["queued", "print_dialog_opened", "completed"]);
+  const tokens = Array.isArray(task.tokens)
+    ? [...new Set(task.tokens.map((item) => String(item || "").trim()).filter(Boolean))]
+    : [];
+  return {
+    ...task,
+    id: String(task.id || uid("qpt_")),
+    tokens,
+    count: Number(task.count || tokens.length || 0) || tokens.length,
+    status: allowedStatuses.has(String(task.status || "")) ? String(task.status) : "queued",
+    createdBy: String(task.createdBy || "").trim(),
+    source: String(task.source || "qr_print_and_save").trim() || "qr_print_and_save",
+    createdAt,
+    updatedAt: task.updatedAt || createdAt,
+    completedAt: String(task.completedAt || ""),
+  };
+}
+
+function normalizeActivationRecord(activation = {}) {
+  const next = { ...activation };
+  const customer = { ...(next.customer || {}) };
+  const whatsapp = { ...(next.whatsapp || {}) };
+  const review = next.review && typeof next.review === "object" ? { ...next.review } : next.review;
+  const customerMobile = normalizeDigits(customer.mobile || customer.phone || "");
+  const mobileVerified = Boolean(customer.mobileVerified);
+  const legacyStatuses = new Set([
+    "pending_whatsapp_verification",
+    "whatsapp_expired",
+    "pending_auditor_review",
+    "approved",
+    "rejected",
+  ]);
+  const shouldBackfillWhatsapp = mobileVerified
+    && !whatsapp.verified
+    && legacyStatuses.has(String(next.status || ""));
+  if (shouldBackfillWhatsapp && (next.status === "pending_whatsapp_verification" || next.status === "whatsapp_expired")) {
+    next.status = "pending_auditor_review";
+  }
+  const whatsappVerified = Boolean(whatsapp.verified || shouldBackfillWhatsapp);
+  const mobileVerificationId = String(customer.mobileVerificationId || whatsapp.verificationId || "");
+  next.customer = {
+    ...customer,
+    mobile: customerMobile,
+    phone: customerMobile,
+    mobileVerified,
+    mobileVerifiedAt: String(
+      customer.mobileVerifiedAt
+      || (whatsappVerified ? whatsapp.verifiedAt || next.updatedAt || next.createdAt || "" : ""),
+    ),
+    mobileVerificationId,
+  };
+  next.whatsapp = {
+    ...whatsapp,
+    token: String(whatsapp.token || ""),
+    verified: whatsappVerified,
+    verifiedPhone: normalizeDigits(whatsapp.verifiedPhone || (shouldBackfillWhatsapp ? customerMobile : "")),
+    verifiedAt: String(whatsapp.verifiedAt || (shouldBackfillWhatsapp ? next.customer.mobileVerifiedAt || next.updatedAt || next.createdAt || "" : "")),
+    expiresAt: String(whatsapp.expiresAt || ""),
+    verificationId: mobileVerificationId,
+    verificationSource: String(whatsapp.verificationSource || (whatsappVerified ? "mobile_verification" : "")),
+  };
+  if (review && typeof review === "object") {
+    review.car = {
+      ...(review.car || {}),
+      warrantyStartDate: normalizeDateOnly(review.car?.warrantyStartDate || next.warrantyStartDate || ""),
+    };
+    next.review = review;
+  }
+  next.warrantyStartDate = normalizeDateOnly(next.warrantyStartDate || next.review?.car?.warrantyStartDate || "");
+  return next;
+}
+
+function findVerifiedMobileVerification(db, verificationId, mobile) {
+  const id = String(verificationId || "").trim();
+  if (!id) {
+    return { error: "Mobile verification session is missing. Verify the mobile number again.", status: 400 };
+  }
+  const record = (db.mobileVerifications || []).find((item) => item.id === id);
+  if (!record) {
+    return { error: "Mobile verification not found. Verify the mobile number again.", status: 404 };
+  }
+  if (!record.verified) {
+    if (record.expiresAt && new Date(record.expiresAt).getTime() < Date.now()) {
+      return { error: "Mobile verification expired. Verify the mobile number again.", status: 409 };
+    }
+    return { error: "Mobile verification is still pending.", status: 409 };
+  }
+  if (record.activationId) {
+    return { error: "This mobile verification was already used for another activation.", status: 409 };
+  }
+  if (!mobileNumbersMatch(record.mobile || "", mobile || "")) {
+    return { error: "Mobile verification does not match the submitted mobile number.", status: 409 };
+  }
+  return { record };
+}
+
+function getBlockedCustomerQrStatus(status = "") {
+  const normalized = String(status || "").trim().toLowerCase();
+  return ["activated", "lost", "replaced"].includes(normalized) ? normalized : "";
 }
 
 function hashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
@@ -701,7 +870,9 @@ function normalizeDb(db) {
   const normalized = db || defaultStore();
   normalized.cars ||= [];
   normalized.qrTokens ||= [];
+  normalized.qrPrintTasks ||= [];
   normalized.activations ||= [];
+  normalized.mobileVerifications ||= [];
   normalized.auditLog ||= [];
   normalized.manuals ||= [];
   normalized.settings ||= {};
@@ -766,10 +937,17 @@ function normalizeDb(db) {
       updatedAt: model.updatedAt || nowIso(),
     }))
     .filter((model) => model.name);
+  normalized.qrPrintTasks = normalized.qrPrintTasks
+    .map(normalizeQrPrintTask)
+    .sort((left, right) => new Date(right.createdAt || 0) - new Date(left.createdAt || 0))
+    .slice(0, 200);
+  normalized.mobileVerifications = normalized.mobileVerifications.map(normalizeMobileVerificationRecord);
+  normalized.activations = normalized.activations.map(normalizeActivationRecord);
   normalized.cars = normalized.cars.map((car) => {
     const next = { ...car };
     delete next.branch;
     delete next.manualUrl;
+    next.warrantyStartDate = normalizeDateOnly(next.warrantyStartDate || "");
     return next;
   });
   normalized.settings.staffUsers = normalized.settings.staffUsers.map((user) => makeStaffUserRecord(user));
@@ -933,6 +1111,10 @@ function parseEmailList(value) {
     .filter(Boolean);
 }
 
+function isValidEmailAddress(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || "").trim());
+}
+
 function smtpFromHeader(db) {
   const smtp = db.settings?.smtp || {};
   const fromName = smtp.fromName || "NexaQR";
@@ -962,7 +1144,7 @@ async function sendAppMail(db, { to, subject, text, html, replyTo }) {
   if (!recipients.length) return { skipped: true, reason: "no_recipient" };
   const transport = createSmtpTransport(db);
   if (!transport) return { skipped: true, reason: "smtp_disabled" };
-  await transport.sendMail({
+  const info = await transport.sendMail({
     from: smtpFromHeader(db),
     to: recipients.join(", "),
     replyTo: replyTo || db.settings?.smtp?.replyTo || undefined,
@@ -970,7 +1152,48 @@ async function sendAppMail(db, { to, subject, text, html, replyTo }) {
     text,
     html,
   });
-  return { ok: true };
+  return {
+    ok: true,
+    messageId: info.messageId || "",
+    accepted: info.accepted || [],
+    rejected: info.rejected || [],
+    response: info.response || "",
+  };
+}
+
+async function sendNotificationMail(db, { activationId, target, recipient, subject, text, html, replyTo }) {
+  const targetLabel = target || "email";
+  log(db, "smtp", "activation_email_attempt", {
+    activationId,
+    target: targetLabel,
+    recipient,
+  });
+  const result = await sendAppMail(db, {
+    to: recipient,
+    subject,
+    text,
+    html,
+    replyTo,
+  });
+  if (result?.skipped) {
+    log(db, "smtp", "activation_email_skipped", {
+      activationId,
+      target: targetLabel,
+      recipient,
+      reason: result.reason || "smtp_disabled",
+    });
+    return result;
+  }
+  log(db, "smtp", "activation_email_sent", {
+    activationId,
+    target: targetLabel,
+    recipient,
+    messageId: result.messageId || "",
+    accepted: result.accepted || [],
+    rejected: result.rejected || [],
+    response: result.response || "",
+  });
+  return result;
 }
 
 async function notifyActivationCreated(db, activation) {
@@ -980,11 +1203,13 @@ async function notifyActivationCreated(db, activation) {
   if (activation.customer?.email) {
     tasks.push({
       target: "customer",
-      promise: sendAppMail(db, {
-        to: activation.customer.email,
+      promise: sendNotificationMail(db, {
+        activationId: activation.id,
+        target: "customer",
+        recipient: activation.customer.email,
         subject: customerTemplate.subject,
         text: customerTemplate.text,
-        html: customerTemplate.html,
+        html: "",
       }),
     });
   }
@@ -992,8 +1217,10 @@ async function notifyActivationCreated(db, activation) {
   if (auditorRecipients) {
     tasks.push({
       target: "auditor",
-      promise: sendAppMail(db, {
-        to: auditorRecipients,
+      promise: sendNotificationMail(db, {
+        activationId: activation.id,
+        target: "auditor",
+        recipient: auditorRecipients,
         subject: auditorTemplate.subject,
         text: auditorTemplate.text,
         html: auditorTemplate.html,
@@ -1022,11 +1249,13 @@ async function notifyActivationDecision(db, activation, decision) {
     decision,
     decisionLabel,
   }));
-  return sendAppMail(db, {
-    to: activation.customer.email,
+  return sendNotificationMail(db, {
+    activationId: activation.id,
+    target: "customer_decision",
+    recipient: activation.customer.email,
     subject: template.subject,
     text: template.text,
-    html: template.html,
+    html: "",
   });
 }
 
@@ -1109,6 +1338,7 @@ function toCarRecord(car) {
     year: String(car.year || "").trim(),
     color: String(car.color || "").trim(),
     warrantyMonths: Number(car.warrantyMonths || car.warranty || 36),
+    warrantyStartDate: normalizeDateOnly(car.warrantyStartDate || ""),
     status: car.status || "not_activated",
     createdAt: car.createdAt || nowIso(),
   };
@@ -1843,6 +2073,13 @@ function writeCertificatePdf(res, activation, car) {
   doc.moveDown(2);
 
   doc.fillColor("#111").fontSize(13);
+  const warrantyStartDate = normalizeDateOnly(
+    activation.warrantyStartDate
+    || activation.review?.car?.warrantyStartDate
+    || activation.auditor?.review?.car?.warrantyStartDate
+    || car.warrantyStartDate
+    || "",
+  );
   const rows = [
     ["Activation ID", activation.id],
     ["Customer", activation.customer?.name || ""],
@@ -1851,6 +2088,7 @@ function writeCertificatePdf(res, activation, car) {
     ["Vehicle", `${car.brand || ""} ${car.model || ""} ${car.year || ""}`.trim()],
     ["Color", car.color || ""],
     ["Engine", car.engineNumber || ""],
+    ["Warranty Start Date", warrantyStartDate],
     ["Warranty Months", String(car.warrantyMonths || 36)],
     ["Approved At", activation.auditor?.decidedAt || ""],
     ["Approved By", activation.auditor?.by || ""],
@@ -1931,6 +2169,47 @@ async function handleApi(req, res, url) {
         whatsapp: "customer_initiated_no_reply",
         ocr: "local_tesseract_first_manual_review",
       },
+    });
+  }
+
+  if (route === "/api/customer/mobile-verify/start" && method === "POST") {
+    const payload = await readJson(req);
+    const mobile = normalizeMobileNumber(payload.mobile || "");
+    if (!mobile) return json(res, 400, { error: "Mobile number is required" });
+    const code = String(crypto.randomInt(100000, 999999));
+    const verificationId = uid("mvr_");
+    const record = {
+      id: verificationId,
+      mobile,
+      code,
+      verified: false,
+      verifiedAt: "",
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+      language: String(payload.language || "en"),
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    db.mobileVerifications = (db.mobileVerifications || []).filter((item) => item.mobile !== mobile || item.verified);
+    db.mobileVerifications.unshift(record);
+    await writeDb(db);
+    const whatsappText = encodeURIComponent(`NexaQR OTP ${code}`);
+    return json(res, 201, {
+      verificationId,
+      code,
+      whatsappUrl: `https://wa.me/${db.settings.whatsappNumber || WHATSAPP_NUMBER}?text=${whatsappText}`,
+    });
+  }
+
+  if (route === "/api/customer/mobile-verify/status" && method === "GET") {
+    const id = url.searchParams.get("id") || "";
+    const record = (db.mobileVerifications || []).find((item) => item.id === id);
+    if (!record) return json(res, 404, { error: "Mobile verification not found" });
+    return json(res, 200, {
+      id: record.id,
+      verified: Boolean(record.verified),
+      expiresAt: record.expiresAt,
+      verifiedAt: record.verifiedAt || "",
+      mobile: record.mobile,
     });
   }
 
@@ -2310,6 +2589,7 @@ async function handleApi(req, res, url) {
     if (!requirePermission(req, res, db, "qr.manage")) return;
     const payload = await readJson(req);
     const tokens = Array.isArray(payload.tokens) ? payload.tokens.map((token) => String(token || "").trim()).filter(Boolean) : [];
+    const createPrintTask = Boolean(payload.createPrintTask);
     if (!tokens.length) return json(res, 400, { error: "Select at least one QR token" });
     const committed = [];
     const now = nowIso();
@@ -2328,16 +2608,63 @@ async function handleApi(req, res, url) {
         updatedAt: now,
       });
     }
-    if (!committed.length) return json(res, 200, { inserted: 0, tokens: [] });
+    if (!committed.length) return json(res, 200, { inserted: 0, tokens: [], printTask: null });
     db.qrTokens.unshift(...committed);
+    let printTask = null;
+    if (createPrintTask) {
+      const actor = getSessionUser(req, db);
+      printTask = normalizeQrPrintTask({
+        id: uid("qpt_"),
+        tokens: committed.map((item) => item.token),
+        count: committed.length,
+        status: "queued",
+        createdBy: actor?.displayName || actor?.username || "admin",
+        source: "qr_print_and_save",
+        createdAt: now,
+        updatedAt: now,
+      });
+      db.qrPrintTasks.unshift(printTask);
+      db.qrPrintTasks = db.qrPrintTasks.slice(0, 200);
+      log(db, printTask.createdBy || "admin", "qr_print_task_created", {
+        taskId: printTask.id,
+        count: printTask.count,
+      });
+    }
     log(db, "admin", "qr_batch_committed", { count: committed.length });
     await writeDb(db);
-    return json(res, 200, { inserted: committed.length, tokens: committed.map((item) => item.token) });
+    return json(res, 200, {
+      inserted: committed.length,
+      tokens: committed.map((item) => item.token),
+      printTask,
+    });
   }
 
   if (route === "/api/admin/qr" && method === "GET") {
     if (!requirePermission(req, res, db, "qr.view")) return;
     return json(res, 200, storedQrTokens(db));
+  }
+
+  if (route === "/api/admin/qr/print-tasks" && method === "GET") {
+    if (!requirePermission(req, res, db, "qr.manage")) return;
+    return json(res, 200, db.qrPrintTasks || []);
+  }
+
+  if (route === "/api/admin/qr/print-tasks/status" && method === "POST") {
+    if (!requirePermission(req, res, db, "qr.manage")) return;
+    const payload = await readJson(req);
+    const taskId = String(payload.taskId || "").trim();
+    const status = String(payload.status || "").trim();
+    const allowed = new Set(["queued", "print_dialog_opened", "completed"]);
+    if (!taskId) return json(res, 400, { error: "Print task ID is required" });
+    if (!allowed.has(status)) return json(res, 400, { error: "Unknown print task status" });
+    const task = (db.qrPrintTasks || []).find((item) => item.id === taskId);
+    if (!task) return json(res, 404, { error: "Print task not found" });
+    task.status = status;
+    task.updatedAt = nowIso();
+    if (status === "completed") task.completedAt = task.updatedAt;
+    log(db, "admin", "qr_print_task_status_updated", { taskId, status });
+    await writeDb(db);
+    return json(res, 200, { task });
   }
 
   if (route === "/api/admin/qr/rebase" && method === "POST") {
@@ -2511,12 +2838,19 @@ async function handleApi(req, res, url) {
         vin: activation.vin,
         carStatus: car?.status || "",
         activationStatus: activation.status,
-        customerName: customer.name || "",
-        customerPhone: customer.phone || "",
+        customerName: customer.fullName || customer.name || "",
+        customerMobile: customer.mobile || customer.phone || "",
         customerEmail: customer.email || "",
-        customerAddress: customer.address || "",
+        customerAddressLine1: customer.addressLine1 || "",
+        customerNeighborhood: customer.neighborhood || "",
+        customerCity: customer.city || "",
+        customerGovernorate: customer.governorate || "",
+        customerAddress: customer.fullAddress || customer.address || "",
         whatsappVerified: activation.whatsapp?.verified ? "yes" : "no",
         whatsappPhone: activation.whatsapp?.verifiedPhone || "",
+        customerLanguage: customer.language || "",
+        customerEntityType: customer.entityType || "",
+        mobileVerified: customer.mobileVerified ? "yes" : "no",
         reviewedAt: activation.review?.editedAt || "",
         approvedAt: activation.auditor?.decidedAt || "",
         auditorNotes: activation.auditor?.notes || "",
@@ -2530,11 +2864,18 @@ async function handleApi(req, res, url) {
         { header: "Car status", key: "carStatus", width: 16 },
         { header: "Activation status", key: "activationStatus", width: 20 },
         { header: "Customer name", key: "customerName", width: 24 },
-        { header: "Customer phone", key: "customerPhone", width: 18 },
+        { header: "Customer mobile", key: "customerMobile", width: 18 },
         { header: "Customer email", key: "customerEmail", width: 26 },
+        { header: "Address line 1", key: "customerAddressLine1", width: 24 },
+        { header: "Neighborhood", key: "customerNeighborhood", width: 20 },
+        { header: "City", key: "customerCity", width: 18 },
+        { header: "Governorate", key: "customerGovernorate", width: 18 },
         { header: "Customer address", key: "customerAddress", width: 36 },
         { header: "WhatsApp verified", key: "whatsappVerified", width: 16 },
         { header: "WhatsApp phone", key: "whatsappPhone", width: 18 },
+        { header: "Customer language", key: "customerLanguage", width: 16 },
+        { header: "Customer type", key: "customerEntityType", width: 16 },
+        { header: "Mobile verified", key: "mobileVerified", width: 16 },
         { header: "Reviewed at", key: "reviewedAt", width: 24 },
         { header: "Approved at", key: "approvedAt", width: 24 },
         { header: "Auditor notes", key: "auditorNotes", width: 40 },
@@ -2665,6 +3006,14 @@ async function handleApi(req, res, url) {
     if (token) {
       qr = storedQrTokens(db).find((item) => item.token === token);
       if (!qr) return json(res, 404, { error: "QR token not found" });
+      const blockedStatus = getBlockedCustomerQrStatus(qr.status);
+      if (blockedStatus) {
+        return json(res, 409, {
+          error: "QR token cannot be used for customer activation",
+          code: "qr_status_blocked",
+          qrStatus: blockedStatus,
+        });
+      }
       if (!qr.vin) return json(res, 409, { error: "QR token is not linked to a VIN yet" });
       car = db.cars.find((item) => item.vin === qr.vin);
     } else if (vin) {
@@ -2681,35 +3030,69 @@ async function handleApi(req, res, url) {
     if (!car) return json(res, 404, { error: "VIN not found" });
     const duplicate = db.activations.find((item) => item.vin === vin && item.status !== "rejected");
     if (duplicate) return json(res, 409, { error: "Activation already exists for this VIN", activation: duplicate });
+    const customerEmail = String(payload.customer?.email || "").trim();
+    if (customerEmail && !isValidEmailAddress(customerEmail)) return json(res, 400, { error: "Invalid customer email" });
+    if (!payload.customer?.mobileVerified) return json(res, 400, { error: "Mobile number must be verified" });
+    const customerMobile = normalizeDigits(payload.customer?.mobile || payload.customer?.phone || "");
+    const mobileVerificationId = String(payload.customer?.mobileVerificationId || "").trim();
+    const verificationLookup = findVerifiedMobileVerification(db, mobileVerificationId, customerMobile);
+    if (verificationLookup.error) {
+      return json(res, verificationLookup.status || 400, { error: verificationLookup.error });
+    }
+    const verificationRecord = verificationLookup.record;
+    const addressLine1 = String(payload.customer?.addressLine1 || "").trim();
+    const neighborhood = String(payload.customer?.neighborhood || "").trim();
+    const city = String(payload.customer?.city || "").trim();
+    const governorate = String(payload.customer?.governorate || "").trim();
+    const fullAddress = [addressLine1, neighborhood, city, governorate].filter(Boolean).join(", ");
+    const customerName = String(payload.customer?.fullName || payload.customer?.name || "").trim();
+    const verifiedAt = verificationRecord.verifiedAt || nowIso();
 
     const activationId = uid("act_");
     const savedDocs = {};
     for (const [docType, dataUrl] of Object.entries(payload.documents || {})) {
       savedDocs[docType] = saveDataUrl(dataUrl, activationId, docType);
     }
-    const whatsappToken = `VERIFY WARRANTY ${crypto.randomInt(100000, 999999)}`;
     const activation = {
       id: activationId,
       vin,
       token: payload.token || "",
-      status: "pending_whatsapp_verification",
+      status: "pending_auditor_review",
       customer: {
-        name: payload.customer?.name || "",
-        phone: normalizeDigits(payload.customer?.phone || ""),
-        email: payload.customer?.email || "",
-        address: payload.customer?.address || "",
+        language: String(payload.customer?.language || "en"),
+        entityType: String(payload.customer?.entityType || "individual"),
+        fullName: customerName,
+        name: customerName,
+        mobile: customerMobile,
+        phone: customerMobile,
+        email: customerEmail,
+        addressLine1,
+        neighborhood,
+        city,
+        governorate,
+        fullAddress,
+        address: fullAddress,
+        mobileVerified: true,
+        mobileVerifiedAt: verifiedAt,
+        mobileVerificationId: verificationRecord.id,
       },
       documents: savedDocs,
       ocr: await localOcrFirstPass(savedDocs),
       whatsapp: {
-        token: whatsappToken,
-        verified: false,
-        verifiedPhone: "",
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        token: "",
+        verified: true,
+        verifiedPhone: verificationRecord.mobile || customerMobile,
+        verifiedAt,
+        expiresAt: "",
+        verificationId: verificationRecord.id,
+        verificationSource: "mobile_verification",
       },
       createdAt: nowIso(),
       updatedAt: nowIso(),
     };
+    verificationRecord.activationId = activationId;
+    verificationRecord.consumedAt = nowIso();
+    verificationRecord.updatedAt = verificationRecord.consumedAt;
     db.activations.unshift(activation);
     car.status = "pending_customer_activation";
     log(db, "customer", "activation_created", { activationId, vin });
@@ -2718,11 +3101,7 @@ async function handleApi(req, res, url) {
       log(db, "smtp", "activation_created_email_failed", { activationId, error: error.message });
       await writeDb(db).catch(() => null);
     });
-    const whatsappText = encodeURIComponent(whatsappToken);
-    return json(res, 201, {
-      activation,
-      whatsappUrl: `https://wa.me/${db.settings.whatsappNumber || WHATSAPP_NUMBER}?text=${whatsappText}`,
-    });
+    return json(res, 201, { activation });
   }
 
   if (route === "/api/whatsapp/webhook" && method === "GET") {
@@ -2752,6 +3131,27 @@ async function handleApi(req, res, url) {
     const verified = [];
     for (const message of messages) {
       const textBody = String(message.text || "").trim().toUpperCase();
+      const textCode = extractOtpCode(textBody);
+      const mobileMessage = normalizeMobileNumber(message.from || "");
+      const mobileVerification = (db.mobileVerifications || []).find((item) => {
+        return !item.verified
+          && (String(item.code || "").toUpperCase() === textBody || String(item.code || "") === textCode || String(item.code || "") === extractOtpCode(message.text || ""))
+          && mobileNumbersMatch(item.mobile || "", mobileMessage);
+      });
+      if (mobileVerification) {
+        if (new Date(mobileVerification.expiresAt).getTime() < Date.now()) {
+          mobileVerification.updatedAt = nowIso();
+          continue;
+        }
+        mobileVerification.verified = true;
+        mobileVerification.verifiedAt = nowIso();
+        mobileVerification.updatedAt = nowIso();
+        log(db, "whatsapp_webhook", "mobile_verified", {
+          verificationId: mobileVerification.id,
+          from: mobileMessage,
+        });
+        continue;
+      }
       const activation = db.activations.find((item) => item.whatsapp?.token?.toUpperCase() === textBody);
       if (!activation) continue;
       if (new Date(activation.whatsapp.expiresAt).getTime() < Date.now()) {
@@ -2762,6 +3162,7 @@ async function handleApi(req, res, url) {
       activation.whatsapp.verified = true;
       activation.whatsapp.verifiedPhone = normalizeDigits(message.from || "");
       activation.whatsapp.verifiedAt = nowIso();
+      activation.whatsapp.verificationSource = activation.whatsapp.verificationSource || "legacy_activation_token";
       activation.status = "pending_auditor_review";
       activation.updatedAt = nowIso();
       verified.push(activation.id);
@@ -2780,6 +3181,12 @@ async function handleApi(req, res, url) {
     const activation = db.activations.find((item) => item.id === payload.activationId);
     if (!activation) return json(res, 404, { error: "Activation not found" });
     const decision = payload.decision === "approve" ? "approved" : "rejected";
+    if (decision === "approved" && !activation.whatsapp?.verified) {
+      return json(res, 409, { error: "WhatsApp verification is still pending for this activation" });
+    }
+    if (decision === "approved" && !normalizeDateOnly(activation.review?.car?.warrantyStartDate || activation.warrantyStartDate || "")) {
+      return json(res, 409, { error: "Warranty start date is required before approval" });
+    }
     activation.status = decision;
     activation.auditor = {
       by: payload.auditor || "auditor",
@@ -2797,6 +3204,8 @@ async function handleApi(req, res, url) {
       car.color = reviewedCar.color || car.color;
       car.engineNumber = reviewedCar.engineNumber || car.engineNumber;
       car.warrantyMonths = reviewedCar.warrantyMonths || car.warrantyMonths;
+      car.warrantyStartDate = normalizeDateOnly(reviewedCar.warrantyStartDate || car.warrantyStartDate || "");
+      activation.warrantyStartDate = car.warrantyStartDate;
       car.status = "activated";
       car.updatedAt = nowIso();
     }
@@ -2814,19 +3223,90 @@ async function handleApi(req, res, url) {
     return json(res, 200, activation);
   }
 
+  if (route === "/api/admin/activations/resend-notifications" && method === "POST") {
+    if (!requirePermission(req, res, db, "activations.review")) return;
+    const payload = await readJson(req);
+    const activation = db.activations.find((item) => item.id === payload.activationId);
+    if (!activation) return json(res, 404, { error: "Activation not found" });
+    const results = {};
+    if (activation.customer?.email || db.settings?.smtp?.auditorRecipients) {
+      results.created = await notifyActivationCreated(db, activation);
+    }
+    if (activation.status === "approved" || activation.status === "rejected") {
+      results.decision = await notifyActivationDecision(db, activation, activation.status);
+    }
+    activation.notifications = {
+      ...(activation.notifications || {}),
+      lastResentAt: nowIso(),
+    };
+    await writeDb(db);
+    return json(res, 200, { activationId: activation.id, results });
+  }
+
+  if (route === "/api/admin/activations/resend-customer-email" && method === "POST") {
+    if (!requirePermission(req, res, db, "activations.review")) return;
+    const payload = await readJson(req);
+    const activation = db.activations.find((item) => item.id === payload.activationId);
+    if (!activation) return json(res, 404, { error: "Activation not found" });
+    if (!activation.customer?.email) return json(res, 400, { error: "Customer email is missing" });
+    const createdTemplate = renderSmtpTemplate(db, "activationCreatedCustomer", buildMailVariables(db, activation));
+    const decisionTemplate = renderSmtpTemplate(db, "activationDecisionCustomer", buildMailVariables(db, activation, {
+      decision: activation.status === "approved" ? "approved" : activation.status === "rejected" ? "rejected" : "",
+      decisionLabel: activation.status === "approved" ? "approved" : activation.status === "rejected" ? "rejected" : "under review",
+    }));
+    const useDecisionMail = activation.status === "approved" || activation.status === "rejected";
+    const mail = useDecisionMail
+      ? {
+          subject: decisionTemplate.subject,
+          text: decisionTemplate.text,
+          html: "",
+        }
+      : {
+          subject: createdTemplate.subject,
+          text: createdTemplate.text,
+          html: "",
+        };
+    const result = await sendNotificationMail(db, {
+      activationId: activation.id,
+      target: "customer_only",
+      recipient: activation.customer.email,
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+    });
+    activation.notifications = {
+      ...(activation.notifications || {}),
+      lastCustomerResentAt: nowIso(),
+    };
+    await writeDb(db);
+    return json(res, 200, { activationId: activation.id, result });
+  }
+
   if (route === "/api/auditor/review-save" && method === "POST") {
     if (!requirePermission(req, res, db, "activations.review")) return;
     const payload = await readJson(req);
     const activation = db.activations.find((item) => item.id === payload.activationId);
     if (!activation) return json(res, 404, { error: "Activation not found" });
     const currentCar = db.cars.find((item) => item.vin === activation.vin) || {};
+    const reviewCustomer = {
+      language: String(payload.customer?.language || activation.customer?.language || "en"),
+      entityType: String(payload.customer?.entityType || activation.customer?.entityType || "individual"),
+      fullName: String(payload.customer?.fullName || payload.customer?.name || activation.customer?.fullName || activation.customer?.name || "").trim(),
+      name: String(payload.customer?.fullName || payload.customer?.name || activation.customer?.fullName || activation.customer?.name || "").trim(),
+      mobile: normalizeDigits(payload.customer?.mobile || payload.customer?.phone || activation.customer?.mobile || activation.customer?.phone || ""),
+      phone: normalizeDigits(payload.customer?.mobile || payload.customer?.phone || activation.customer?.mobile || activation.customer?.phone || ""),
+      email: String(payload.customer?.email || activation.customer?.email || "").trim(),
+      addressLine1: String(payload.customer?.addressLine1 || activation.customer?.addressLine1 || "").trim(),
+      neighborhood: String(payload.customer?.neighborhood || activation.customer?.neighborhood || "").trim(),
+      city: String(payload.customer?.city || activation.customer?.city || "").trim(),
+      governorate: String(payload.customer?.governorate || activation.customer?.governorate || "").trim(),
+      fullAddress: String(payload.customer?.fullAddress || payload.customer?.address || activation.customer?.fullAddress || activation.customer?.address || "").trim(),
+      address: String(payload.customer?.fullAddress || payload.customer?.address || activation.customer?.fullAddress || activation.customer?.address || "").trim(),
+      mobileVerified: Boolean(payload.customer?.mobileVerified ?? activation.customer?.mobileVerified),
+      mobileVerifiedAt: String(payload.customer?.mobileVerifiedAt || activation.customer?.mobileVerifiedAt || ""),
+    };
     const review = {
-      customer: {
-        name: String(payload.customer?.name || "").trim(),
-        phone: normalizeDigits(payload.customer?.phone || ""),
-        email: String(payload.customer?.email || "").trim(),
-        address: String(payload.customer?.address || "").trim(),
-      },
+      customer: reviewCustomer,
       car: {
         vin: normalizeVin(payload.car?.vin || activation.vin || ""),
         engineNumber: normalizeVin(payload.car?.engineNumber || ""),
@@ -2835,6 +3315,7 @@ async function handleApi(req, res, url) {
         year: String(payload.car?.year || "").trim(),
         color: String(payload.car?.color || "").trim(),
         warrantyMonths: Number(payload.car?.warrantyMonths || 0) || currentCar.warrantyMonths || 36,
+        warrantyStartDate: normalizeDateOnly(payload.car?.warrantyStartDate || activation.warrantyStartDate || currentCar.warrantyStartDate || ""),
       },
       ocr: {
         ...(payload.ocr || {}),
@@ -2849,6 +3330,7 @@ async function handleApi(req, res, url) {
       ocr: { ...(activation.ocr || {}) },
     };
     activation.review = review;
+    activation.warrantyStartDate = review.car.warrantyStartDate;
     activation.customerEdited = review.customer;
     activation.carEdited = review.car;
     activation.ocrEdited = review.ocr;
@@ -2871,12 +3353,15 @@ async function handleApi(req, res, url) {
     const activation = db.activations.find((item) => item.id === id);
     if (!activation) return json(res, 404, { error: "Activation not found" });
     const car = db.cars.find((item) => item.vin === activation.vin) || {};
+    const whatsappStatus = getCustomerWhatsappStatus(activation);
     return json(res, 200, {
       id: activation.id,
       status: activation.status,
       vin: activation.vin,
       customerName: activation.customer?.name || "",
       whatsappVerified: Boolean(activation.whatsapp?.verified),
+      whatsappStatus: whatsappStatus.state,
+      whatsappStatusLabel: whatsappStatus.label,
       vehicle: {
         brand: car.brand || "",
         model: car.model || "",

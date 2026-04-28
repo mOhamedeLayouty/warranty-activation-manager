@@ -211,111 +211,158 @@
 
     <template id="activate-view">
       <section class="customer-shell">
-        <div id="customer-stepper" class="wizard-stepper"></div>
-        <section class="panel wizard-step" data-wizard-step="1">
+        <div id="customer-progress" class="wizard-stepper" aria-hidden="true"></div>
+        <section class="panel wizard-step" data-customer-step="1">
           <div class="wizard-step-head">
             <div>
-              <p class="eyebrow">Step 1</p>
-              <h2>Find your car</h2>
-              <p class="hint">Verify the QR token first. Use the VIN only if the QR is missing.</p>
+              <p class="eyebrow">1</p>
+              <h2 id="customer-step-1-title">Choose language</h2>
+              <p class="hint" id="customer-step-1-copy">Select the language for this activation flow.</p>
             </div>
           </div>
           <div id="customer-step-1-error" class="step-error"></div>
+          <div class="language-picker" id="customer-language-options">
+            <button class="language-card" type="button" data-lang="en">
+              <strong>English</strong>
+              <span>Continue in English</span>
+            </button>
+            <button class="language-card" type="button" data-lang="ar">
+              <strong>العربية</strong>
+              <span>اكمل باللغة العربية</span>
+            </button>
+          </div>
+        </section>
+        <section class="panel wizard-step" data-customer-step="2">
+          <div class="wizard-step-head">
+            <div>
+              <p class="eyebrow">2</p>
+              <h2 id="customer-step-2-title">Welcome, thank you for choosing us</h2>
+              <p class="hint" id="customer-step-2-copy">We will guide you step by step until the request is complete.</p>
+            </div>
+          </div>
+          <div class="welcome-panel">
+            <h3 id="customer-step-2-title-copy">Welcome, thank you for choosing us</h3>
+            <p id="customer-step-2-body">We will guide you step by step until the request is complete.</p>
+          </div>
+          <div class="wizard-actions">
+            <button class="button primary" id="customer-next-2" type="button">Next</button>
+          </div>
+        </section>
+        <section class="panel wizard-step" data-customer-step="3">
+          <div class="wizard-step-head">
+            <div>
+              <p class="eyebrow">3</p>
+              <h2 id="customer-step-3-title">Verify your car</h2>
+              <p class="hint" id="customer-step-3-copy">Scan the QR or enter the VIN to confirm the vehicle.</p>
+            </div>
+          </div>
+          <div id="customer-step-3-error" class="step-error"></div>
           <div class="form-grid two-up">
             <div class="field">
-              <label>QR token</label>
+              <label id="customer-token-label">QR token</label>
               <input id="customer-token" placeholder="Auto-filled from QR link if available" />
               <p id="customer-token-error" class="field-error"></p>
               <button class="button" id="scan-customer-qr" type="button">Scan QR with camera</button>
-              <label>Or upload QR image</label>
+              <label id="customer-upload-qr-label">Or upload QR image</label>
               <input id="upload-customer-qr" type="file" accept="image/png,image/jpeg" />
             </div>
             <div class="field">
-              <label>VIN fallback</label>
+              <label id="customer-vin-label">VIN fallback</label>
               <input id="customer-vin-lookup" placeholder="Use only if QR is missing" />
               <p id="customer-vin-error" class="field-error"></p>
             </div>
           </div>
           <div id="car-card"></div>
           <div class="wizard-actions">
-            <span class="wizard-help">Next verifies the car and keeps the request draft on screen.</span>
-            <button class="button primary" id="customer-step-1-next" type="button">Next</button>
+            <button class="button primary" id="customer-next-3" type="button">Next</button>
           </div>
         </section>
-        <section class="panel wizard-step" data-wizard-step="2">
+        <section class="panel wizard-step" data-customer-step="4">
           <div class="wizard-step-head">
             <div>
-              <p class="eyebrow">Step 2</p>
-              <h2>Customer data</h2>
-              <p class="hint">Enter the customer details exactly as they should appear in the request.</p>
-            </div>
-          </div>
-          <div id="customer-step-2-error" class="step-error"></div>
-          <div class="form-grid two-up">
-            <div class="field">
-              <label>Full name</label>
-              <input id="customer-name" placeholder="Full name" />
-              <p id="customer-name-error" class="field-error"></p>
-            </div>
-            <div class="field">
-              <label>WhatsApp phone</label>
-              <input id="customer-phone" placeholder="WhatsApp phone number" />
-              <p id="customer-phone-error" class="field-error"></p>
-            </div>
-            <div class="field full-span">
-              <label>Email</label>
-              <input id="customer-email" placeholder="Email optional" />
-              <p id="customer-email-error" class="field-error"></p>
-            </div>
-          </div>
-          <div class="wizard-actions">
-            <button class="button primary" id="customer-step-2-next" type="button">Next</button>
-          </div>
-        </section>
-        <section class="panel wizard-step" data-wizard-step="3">
-          <div class="wizard-step-head">
-            <div>
-              <p class="eyebrow">Step 3</p>
-              <h2>Scan documents</h2>
-              <p class="hint">Capture each required photo. The request stays here until all documents are present.</p>
-            </div>
-          </div>
-          <div id="customer-step-3-error" class="step-error"></div>
-          <div class="scanner">
-            <video id="camera" autoplay playsinline></video>
-            <canvas id="snapshot" hidden></canvas>
-            <div class="scan-frame"></div>
-          </div>
-          <div id="customer-doc-error" class="field-error"></div>
-          <div id="doc-status" class="doc-grid"></div>
-          <div class="upload-fallback">
-            <label>Manual upload fallback</label>
-            <select id="upload-doc-type">
-              <option value="national_id_front">National ID front</option>
-              <option value="national_id_back">National ID back</option>
-              <option value="car_license_front">License front</option>
-              <option value="car_license_back">License back</option>
-              <option value="invoice">Invoice</option>
-            </select>
-            <input id="manual-doc-upload" type="file" accept="image/png,image/jpeg" />
-          </div>
-          <div class="wizard-actions">
-            <button class="button primary" id="customer-step-3-next" type="button">Next</button>
-          </div>
-        </section>
-        <section class="panel wizard-step" data-wizard-step="4">
-          <div class="wizard-step-head">
-            <div>
-              <p class="eyebrow">Step 4</p>
-              <h2>Review and submit</h2>
-              <p class="hint">Check the summary below, then submit the activation request.</p>
+              <p class="eyebrow">4</p>
+              <h2 id="customer-step-4-title">Scan documents</h2>
+              <p class="hint" id="customer-step-4-copy">Choose individual or company, then capture each document card.</p>
             </div>
           </div>
           <div id="customer-step-4-error" class="step-error"></div>
+          <div class="doc-type-switch">
+            <button class="button primary" id="customer-individual-label" data-entity-type="individual" type="button">Individual</button>
+            <button class="button" id="customer-company-label" data-entity-type="company" type="button">Company</button>
+          </div>
+          <div id="doc-status" class="doc-grid"></div>
+          <div class="wizard-actions">
+            <button class="button primary" id="customer-next-4" type="button">Next</button>
+          </div>
+        </section>
+        <section class="panel wizard-step" data-customer-step="5">
+          <div class="wizard-step-head">
+            <div>
+              <p class="eyebrow">5</p>
+              <h2 id="customer-step-5-title">Customer data</h2>
+              <p class="hint" id="customer-step-5-copy">Enter the customer details exactly as they should appear on the request.</p>
+            </div>
+          </div>
+          <div id="customer-step-5-error" class="step-error"></div>
+          <div class="form-grid two-up">
+            <div class="field full-span">
+              <label id="customer-full-name-label">Full name</label>
+              <input id="customer-full-name" placeholder="Full name" />
+              <p id="customer-full-name-error" class="field-error"></p>
+            </div>
+            <div class="field full-span">
+              <label id="customer-address-label">Full address</label>
+              <input id="customer-address" placeholder="Full address" />
+              <p id="customer-address-error" class="field-error"></p>
+            </div>
+            <div class="field">
+              <label id="customer-neighborhood-label">Neighborhood</label>
+              <input id="customer-neighborhood" placeholder="Neighborhood" />
+              <p id="customer-neighborhood-error" class="field-error"></p>
+            </div>
+            <div class="field">
+              <label id="customer-city-label">City</label>
+              <input id="customer-city" placeholder="City" />
+              <p id="customer-city-error" class="field-error"></p>
+            </div>
+            <div class="field">
+              <label id="customer-governorate-label">Governorate</label>
+              <input id="customer-governorate" placeholder="Governorate" />
+              <p id="customer-governorate-error" class="field-error"></p>
+            </div>
+            <div class="field">
+              <label id="customer-email-label">Email</label>
+              <input id="customer-email" type="email" placeholder="Email" />
+              <p id="customer-email-error" class="field-error"></p>
+            </div>
+            <div class="field full-span">
+              <label id="customer-mobile-label">Mobile number</label>
+              <input id="customer-mobile" inputmode="tel" placeholder="Mobile number" />
+              <p id="customer-mobile-error" class="field-error"></p>
+            </div>
+          </div>
+          <div class="mobile-verify-panel" id="customer-mobile-verify-panel">
+            <button class="button" id="customer-mobile-verify" type="button">Verify mobile</button>
+            <div class="mobile-verify-status" id="customer-mobile-verify-status"></div>
+          </div>
+          <div class="wizard-actions">
+            <button class="button primary" id="customer-next-5" type="button">Next</button>
+          </div>
+        </section>
+        <section class="panel wizard-step" data-customer-step="6">
+          <div class="wizard-step-head">
+            <div>
+              <p class="eyebrow">6</p>
+              <h2 id="customer-step-6-title">Thank you</h2>
+              <p class="hint" id="customer-step-6-copy">Your request is under review. Check your email for the activation status.</p>
+            </div>
+          </div>
+          <div id="customer-step-6-error" class="step-error"></div>
           <div id="customer-review-summary"></div>
           <div id="activation-result"></div>
+          <div id="customer-complete-message"></div>
           <div class="wizard-actions">
-            <button class="button primary" id="submit-activation" type="button">Submit activation request</button>
+            <button class="button primary" id="customer-submit" type="button">Submit activation request</button>
           </div>
         </section>
       </section>

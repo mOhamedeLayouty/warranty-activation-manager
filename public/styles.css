@@ -223,6 +223,75 @@ body.activate-mode .topbar {
   padding: 16px;
 }
 
+.language-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.language-card {
+  display: grid;
+  gap: 6px;
+  padding: 18px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #fff, #fbfdff);
+}
+
+.language-card.active {
+  border-color: rgba(111, 76, 245, 0.36);
+  background: linear-gradient(180deg, rgba(111, 76, 245, 0.08), rgba(255, 255, 255, 1));
+}
+
+.welcome-panel {
+  display: grid;
+  gap: 8px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #fff, #fbfdff);
+}
+
+.doc-type-switch {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.doc-type-switch .button.active {
+  color: #fff;
+  border-color: var(--brand);
+  background: linear-gradient(90deg, var(--brand-dark), var(--brand));
+}
+
+.mobile-verify-panel {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #fff, #fbfdff);
+}
+
+.mobile-verify-status {
+  display: grid;
+  gap: 8px;
+}
+
+.customer-capture-card {
+  width: min(760px, 100%);
+  display: grid;
+  gap: 14px;
+}
+
+.customer-capture-preview img {
+  width: 100%;
+  display: block;
+  border-radius: 8px;
+}
+
 .wizard-stepper {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1199,6 +1268,24 @@ th {
   background: transparent;
 }
 
+.qr-print-task-list {
+  display: grid;
+  gap: 12px;
+}
+
+.qr-print-task-card {
+  padding: 16px;
+}
+
+.qr-print-task-card h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.qr-print-task-card p {
+  margin: 6px 0 0;
+}
+
 .qr-preview-modal .qr-card > :not(.qr-image):not(.qr-box) {
   display: none !important;
 }
@@ -1603,6 +1690,16 @@ pre {
 
   .customer-shell {
     padding: 12px;
+  }
+
+  .language-picker,
+  .doc-type-switch {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+
+  .customer-capture-card {
+    width: min(100%, 760px);
   }
 
   .hero h1,

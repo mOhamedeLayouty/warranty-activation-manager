@@ -12,6 +12,7 @@ const state = {
   securityModal: null,
   qrTokens: [],
   qrDraftTokens: [],
+  qrPrintTasks: [],
   qrSelection: [],
   sessionSyncTimer: null,
   adminSidebarOpen: false,
@@ -20,11 +21,22 @@ const state = {
   auditorModalActivation: null,
   customerWizard: {
     step: 1,
+    language: "",
+    entityType: "individual",
+    mobileVerified: false,
+    mobileVerificationCode: "",
+    mobileVerificationId: "",
+    mobileVerificationSent: false,
+    mobileVerificationPollTimer: null,
+    captureModal: null,
+    pendingUploads: {},
     errors: {
       1: {},
       2: {},
       3: {},
       4: {},
+      5: {},
+      6: {},
     },
   },
   smtpTemplateBodyTab: "text",
@@ -72,14 +84,133 @@ const DOC_LABELS = {
   invoice: "Buying invoice",
 };
 
-const CUSTOMER_STEPS = [
-  { step: 1, label: "Find car", hint: "Verify QR token or VIN" },
-  { step: 2, label: "Customer data", hint: "Name and phone" },
-  { step: 3, label: "Documents", hint: "Capture required photos" },
-  { step: 4, label: "Review", hint: "Submit the request" },
-];
+const CUSTOMER_FLOW_STEPS = [1, 2, 3, 4, 5, 6];
 
 const CUSTOMER_REQUIRED_DOCS = Object.keys(DOC_LABELS);
+
+const CUSTOMER_DOC_LABELS = {
+  en: {
+    individual: {
+      national_id_front: "National ID front",
+      national_id_back: "National ID back",
+      car_license_front: "Car license front",
+      car_license_back: "Car license back",
+      invoice: "Buying invoice",
+    },
+    company: {
+      national_id_front: "National ID front",
+      national_id_back: "National ID back",
+      car_license_front: "Car license front",
+      car_license_back: "Car license back",
+      invoice: "Buying invoice",
+    },
+  },
+  ar: {
+    individual: {
+      national_id_front: "الوجه الأمامي للبطاقة",
+      national_id_back: "الوجه الخلفي للبطاقة",
+      car_license_front: "وجه الترخيص الأمامي",
+      car_license_back: "وجه الترخيص الخلفي",
+      invoice: "فاتورة الشراء",
+    },
+    company: {
+      national_id_front: "الوجه الأمامي للبطاقة",
+      national_id_back: "الوجه الخلفي للبطاقة",
+      car_license_front: "وجه الترخيص الأمامي",
+      car_license_back: "وجه الترخيص الخلفي",
+      invoice: "فاتورة الشراء",
+    },
+  },
+};
+
+const CUSTOMER_COPY = {
+  en: {
+    selectLanguageTitle: "Choose language",
+    selectLanguageCopy: "Select the language for this activation flow.",
+    welcomeTitle: "Welcome, thank you for choosing us",
+    welcomeCopy: "We will guide you step by step until the request is complete.",
+    carTitle: "Verify your car",
+    carCopy: "Scan the QR or enter the VIN to confirm the vehicle.",
+    docsTitle: "Scan documents",
+    docsCopy: "Choose individual or company, then capture each document card.",
+    customerTitle: "Customer data",
+    customerCopy: "Enter the customer details exactly as they should appear on the request.",
+    completeTitle: "Thank you",
+    completeCopy: "Your request is under review. Check your email for the activation status.",
+    next: "Next",
+    submit: "Submit activation request",
+    languageEn: "English",
+    languageAr: "العربية",
+    individual: "Individual",
+    company: "Company",
+    mobileVerify: "Verify mobile",
+    mobileVerified: "Mobile verified",
+    mobileCode: "Verification code",
+    sendCode: "Send code",
+    confirmCode: "Confirm code",
+    qrStatusActivated: "This QR code has already been activated.",
+    qrStatusLost: "This QR code was reported lost.",
+    qrStatusReplaced: "This QR code was already replaced.",
+    qrStatusUnavailable: "This QR code cannot be used for activation.",
+    qrStatusGuidance: "Please scan the correct QR code or contact the call center.",
+    capture: "Capture photo",
+    retake: "Retake",
+    upload: "Upload",
+    tapToCapture: "Tap to capture",
+    tapToRecapture: "Tap to recapture",
+    uploading: "Uploading",
+    emailLabel: "Email",
+    fullName: "Full name",
+    address: "Full address",
+    neighborhood: "Neighborhood",
+    city: "City",
+    governorate: "Governorate",
+    mobile: "Mobile number",
+  },
+  ar: {
+    selectLanguageTitle: "اختر اللغة",
+    selectLanguageCopy: "اختر لغة مسار التفعيل بالكامل.",
+    welcomeTitle: "أهلا بك، شكراً لاختيارك لنا",
+    welcomeCopy: "سنرشدك خطوة بخطوة حتى يكتمل الطلب.",
+    carTitle: "تحقق من السيارة",
+    carCopy: "امسح QR أو أدخل رقم الشاسيه لتأكيد السيارة.",
+    docsTitle: "مسح المستندات",
+    docsCopy: "اختر فردي أو شركة ثم التقط كل بطاقة مستند.",
+    customerTitle: "بيانات العميل",
+    customerCopy: "أدخل البيانات كما يجب أن تظهر في الطلب.",
+    completeTitle: "شكراً لك",
+    completeCopy: "طلبك قيد المراجعة. تحقق من بريدك الإلكتروني لمتابعة حالة التفعيل.",
+    next: "التالي",
+    submit: "إرسال طلب التفعيل",
+    languageEn: "English",
+    languageAr: "العربية",
+    individual: "فردي",
+    company: "شركة",
+    mobileVerify: "تحقق من الهاتف",
+    mobileVerified: "تم التحقق من الهاتف",
+    mobileCode: "رمز التحقق",
+    sendCode: "إرسال الرمز",
+    confirmCode: "تأكيد الرمز",
+    qrStatusActivated: "تم استخدام رمز QR هذا بالفعل للتفعيل.",
+    qrStatusLost: "تم الإبلاغ عن رمز QR هذا كمفقود.",
+    qrStatusReplaced: "تم استبدال رمز QR هذا بالفعل.",
+    qrStatusUnavailable: "لا يمكن استخدام رمز QR هذا للتفعيل.",
+    qrStatusGuidance: "يرجى مسح رمز QR الصحيح أو التواصل مع مركز الاتصال.",
+    capture: "التقاط الصورة",
+    retake: "إعادة الالتقاط",
+    upload: "رفع الصورة",
+    tapToCapture: "اضغط لالتقاط الصورة",
+    tapToRecapture: "اضغط لإعادة الالتقاط",
+    uploading: "جارٍ الرفع",
+    emailLabel: "البريد الإلكتروني",
+    fullName: "الاسم الكامل",
+    address: "العنوان الكامل",
+    neighborhood: "الحي",
+    city: "المدينة",
+    governorate: "المحافظة",
+    mobile: "رقم الهاتف",
+  },
+};
 
 const PERMISSION_LABELS = {
   "admin.overview": "Admin overview",
@@ -143,7 +274,10 @@ async function api(path, options = {}) {
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
     const message = data?.details?.length ? `${data?.error || res.statusText}\n${data.details.join("\n")}` : (data?.error || res.statusText);
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = res.status;
+    error.data = data;
+    throw error;
   }
   return data;
 }
@@ -524,10 +658,6 @@ function card(title, body) {
   return `<div class="card"><h3>${title}</h3>${body}</div>`;
 }
 
-function customerStepSelector(step) {
-  return `[data-wizard-step="${step}"]`;
-}
-
 function customerFieldValue(selector) {
   return document.querySelector(selector)?.value.trim() || "";
 }
@@ -535,6 +665,27 @@ function customerFieldValue(selector) {
 function setCustomerFieldError(selector, message) {
   const el = document.querySelector(selector);
   if (el) el.textContent = message || "";
+}
+
+function customerCopy(key) {
+  return (CUSTOMER_COPY[state.customerWizard.language || "en"] || CUSTOMER_COPY.en)[key] || CUSTOMER_COPY.en[key] || "";
+}
+
+function customerDocLabel(docType) {
+  const lang = state.customerWizard.language || "en";
+  return CUSTOMER_DOC_LABELS[lang]?.[state.customerWizard.entityType || "individual"]?.[docType]
+    || CUSTOMER_DOC_LABELS.en.individual[docType]
+    || DOC_LABELS[docType]
+    || docType;
+}
+
+function customerQrFailureMessage(qrStatus = "") {
+  const key = ({
+    activated: "qrStatusActivated",
+    lost: "qrStatusLost",
+    replaced: "qrStatusReplaced",
+  })[String(qrStatus || "").trim().toLowerCase()] || "qrStatusUnavailable";
+  return `${customerCopy(key)} ${customerCopy("qrStatusGuidance")}`.trim();
 }
 
 function customerErrorsForStep(step) {
@@ -546,7 +697,7 @@ function clearCustomerStepErrors(step) {
 }
 
 function clearCustomerWizardErrors() {
-  state.customerWizard.errors = { 1: {}, 2: {}, 3: {}, 4: {} };
+  state.customerWizard.errors = { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} };
 }
 
 function customerEmailIsValid(value) {
@@ -558,36 +709,75 @@ function customerPhoneIsValid(value) {
   return digits.length >= 10;
 }
 
-function renderCustomerStepper() {
-  const stepper = document.querySelector("#customer-stepper");
+function customerDir() {
+  return state.customerWizard.language === "ar" ? "rtl" : "ltr";
+}
+
+function renderCustomerProgress() {
+  const stepper = document.querySelector("#customer-progress");
   if (!stepper) return;
-  stepper.innerHTML = CUSTOMER_STEPS.map(({ step, label, hint }) => `
+  const stepLabels = {
+    1: customerCopy("selectLanguageTitle"),
+    2: customerCopy("welcomeTitle"),
+    3: customerCopy("carTitle"),
+    4: customerCopy("docsTitle"),
+    5: customerCopy("customerTitle"),
+    6: customerCopy("completeTitle"),
+  };
+  stepper.innerHTML = CUSTOMER_FLOW_STEPS.map((step) => `
     <div class="wizard-stepper-item ${state.customerWizard.step === step ? "active" : ""} ${state.customerWizard.step > step ? "done" : ""}">
       <span class="wizard-stepper-index">${step}</span>
       <span class="wizard-stepper-copy">
-        <strong>${label}</strong>
-        <span>${hint}</span>
+        <strong>${stepLabels[step]}</strong>
       </span>
     </div>
   `).join("");
 }
 
-function renderCustomerWizardStep() {
-  document.querySelectorAll("[data-wizard-step]").forEach((section) => {
-    section.hidden = Number(section.dataset.wizardStep) !== state.customerWizard.step;
+function renderCustomerTexts() {
+  const map = [
+    ["#customer-step-1-title", customerCopy("selectLanguageTitle")],
+    ["#customer-step-1-copy", customerCopy("selectLanguageCopy")],
+    ["#customer-step-2-title", customerCopy("welcomeTitle")],
+    ["#customer-step-2-copy", customerCopy("welcomeCopy")],
+    ["#customer-step-2-title-copy", customerCopy("welcomeTitle")],
+    ["#customer-step-2-body", customerCopy("welcomeCopy")],
+    ["#customer-step-3-title", customerCopy("carTitle")],
+    ["#customer-step-3-copy", customerCopy("carCopy")],
+    ["#customer-step-4-title", customerCopy("docsTitle")],
+    ["#customer-step-4-copy", customerCopy("docsCopy")],
+    ["#customer-step-5-title", customerCopy("customerTitle")],
+    ["#customer-step-5-copy", customerCopy("customerCopy")],
+    ["#customer-step-6-title", customerCopy("completeTitle")],
+    ["#customer-step-6-copy", customerCopy("completeCopy")],
+    ["#customer-next-2", customerCopy("next")],
+    ["#customer-next-3", customerCopy("next")],
+    ["#customer-next-4", customerCopy("next")],
+    ["#customer-next-5", customerCopy("next")],
+    ["#customer-submit", customerCopy("submit")],
+    ["#customer-individual-label", customerCopy("individual")],
+    ["#customer-company-label", customerCopy("company")],
+    ["#customer-mobile-verify", customerCopy("mobileVerify")],
+    ["#customer-email-label", customerCopy("emailLabel")],
+    ["#customer-full-name-label", customerCopy("fullName")],
+    ["#customer-address-label", customerCopy("address")],
+    ["#customer-neighborhood-label", customerCopy("neighborhood")],
+    ["#customer-city-label", customerCopy("city")],
+    ["#customer-governorate-label", customerCopy("governorate")],
+    ["#customer-mobile-label", customerCopy("mobile")],
+  ];
+  map.forEach(([selector, text]) => {
+    const node = document.querySelector(selector);
+    if (node) node.textContent = text;
   });
-  renderCustomerStepper();
-  renderCustomerStepErrors();
-  if (state.customerWizard.step === 3) ensureCustomerCamera();
-  if (state.customerWizard.step === 3) renderDocStatus();
-  if (state.customerWizard.step === 4) renderCustomerReview();
-}
-
-function setCustomerWizardStep(step) {
-  state.customerWizard.step = step;
-  renderCustomerWizardStep();
-  const stepPanel = document.querySelector(customerStepSelector(step));
-  stepPanel?.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.documentElement.lang = state.customerWizard.language === "ar" ? "ar" : "en";
+  document.documentElement.dir = customerDir();
+  document.querySelectorAll("[data-lang]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.lang === state.customerWizard.language);
+  });
+  document.querySelectorAll("[data-entity-type]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.entityType === state.customerWizard.entityType);
+  });
 }
 
 function renderCustomerStepErrors() {
@@ -595,68 +785,272 @@ function renderCustomerStepErrors() {
   const step2 = customerErrorsForStep(2);
   const step3 = customerErrorsForStep(3);
   const step4 = customerErrorsForStep(4);
+  const step5 = customerErrorsForStep(5);
+  const step6 = customerErrorsForStep(6);
+  setCustomerFieldError("#customer-step-1-error", step1.general || "");
+  setCustomerFieldError("#customer-step-2-error", step2.general || "");
+  setCustomerFieldError("#customer-step-3-error", step3.general || "");
+  setCustomerFieldError("#customer-step-4-error", step4.general || "");
+  setCustomerFieldError("#customer-step-5-error", step5.general || "");
+  setCustomerFieldError("#customer-step-6-error", step6.general || "");
+  setCustomerFieldError("#customer-token-error", step3.token || "");
+  setCustomerFieldError("#customer-vin-error", step3.vin || "");
+  setCustomerFieldError("#customer-full-name-error", step5.fullName || "");
+  setCustomerFieldError("#customer-address-error", step5.addressLine1 || "");
+  setCustomerFieldError("#customer-neighborhood-error", step5.neighborhood || "");
+  setCustomerFieldError("#customer-city-error", step5.city || "");
+  setCustomerFieldError("#customer-governorate-error", step5.governorate || "");
+  setCustomerFieldError("#customer-mobile-error", step5.mobile || "");
+  setCustomerFieldError("#customer-email-error", step5.email || "");
+  renderDocStatus(step4.docs || {});
+  updateCustomerActionState();
+}
 
-  setCustomerFieldError("#customer-token-error", step1.token || "");
-  setCustomerFieldError("#customer-vin-error", step1.vin || "");
-  setCustomerFieldError("#customer-name-error", step2.name || "");
-  setCustomerFieldError("#customer-phone-error", step2.phone || "");
-  setCustomerFieldError("#customer-email-error", step2.email || "");
-  setCustomerFieldError("#customer-doc-error", step3.general || "");
-  renderDocStatus(step3.docs || {});
+function renderCustomerStepVisibility() {
+  document.querySelectorAll("[data-customer-step]").forEach((section) => {
+    section.hidden = Number(section.dataset.customerStep) !== state.customerWizard.step;
+  });
+  renderCustomerProgress();
+  renderCustomerTexts();
+  renderCustomerStepErrors();
+  if (state.customerWizard.step === 4) renderDocStatus();
+  if (state.customerWizard.step === 6) renderCustomerCompletion();
+}
 
-  const step1CardError = document.querySelector("#customer-step-1-error");
-  if (step1CardError) step1CardError.textContent = step1.general || "";
-  const step2CardError = document.querySelector("#customer-step-2-error");
-  if (step2CardError) step2CardError.textContent = step2.general || "";
-  const step3CardError = document.querySelector("#customer-step-3-error");
-  if (step3CardError) step3CardError.textContent = step3.general || "";
-  const step4CardError = document.querySelector("#customer-step-4-error");
-  if (step4CardError) step4CardError.textContent = step4.general || "";
+function setCustomerWizardStep(step) {
+  state.customerWizard.step = step;
+  renderCustomerStepVisibility();
+  document.querySelector(`[data-customer-step="${step}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function updateCustomerActionState() {
+  const next4 = document.querySelector("#customer-next-4");
+  const next5 = document.querySelector("#customer-next-5");
+  const submit = document.querySelector("#customer-submit");
+  if (next4) next4.disabled = customerAnyUploading() || !customerAllDocsCaptured();
+  if (next5) next5.disabled = !state.customerWizard.mobileVerified;
+  if (submit) submit.disabled = !state.customerWizard.mobileVerified || customerAnyUploading() || !customerAllDocsCaptured();
+}
+
+function customerAnyUploading() {
+  return Object.values(state.customerWizard.pendingUploads || {}).some(Boolean);
+}
+
+function customerAllDocsCaptured() {
+  return CUSTOMER_REQUIRED_DOCS.every((docType) => Boolean(state.documents[docType]));
+}
+
+function customerCurrentDocTypeLabel(docType) {
+  return customerDocLabel(docType);
+}
+
+function renderDocStatus(errors = {}) {
+  const container = document.querySelector("#doc-status");
+  if (!container) return;
+  container.innerHTML = CUSTOMER_REQUIRED_DOCS.map((key) => {
+    const captured = Boolean(state.documents[key]);
+    const pending = Boolean(state.customerWizard.pendingUploads[key]);
+    const error = errors[key] || "";
+    const status = pending ? customerCopy("uploading") : captured ? "Captured" : customerCopy("tapToCapture");
+    return `
+      <button class="doc-card ${captured ? "ready" : ""} ${pending ? "uploading" : ""} ${error ? "error-state" : ""}" type="button" data-doc="${key}">
+        <span class="doc-card-head">
+          <strong>${customerCurrentDocTypeLabel(key)}</strong>
+          <span class="chip">${status}</span>
+        </span>
+        <span class="doc-card-copy">${error || (pending ? customerCopy("uploading") : (captured ? customerCopy("tapToRecapture") : customerCopy("tapToCapture")))}</span>
+      </button>
+    `;
+  }).join("");
+}
+
+function setCustomerDocUploading(docType, uploading) {
+  state.customerWizard.pendingUploads[docType] = uploading;
+  renderDocStatus(customerErrorsForStep(4).docs || {});
+  updateCustomerActionState();
+}
+
+function startCustomerCaptureModal(docType) {
+  state.customerWizard.captureModal?.remove();
+  const overlay = document.createElement("div");
+  overlay.className = "modal-backdrop customer-capture-modal";
+  overlay.innerHTML = `
+    <div class="modal-card customer-capture-card">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">${customerCurrentDocTypeLabel(docType)}</p>
+          <h2>${customerCopy("docsTitle")}</h2>
+        </div>
+        <button class="button" type="button" data-customer-capture-close>×</button>
+      </div>
+      <div class="scanner customer-capture-scanner">
+        <video autoplay playsinline></video>
+        <canvas hidden></canvas>
+        <div class="scan-frame"></div>
+      </div>
+      <div class="customer-capture-preview" hidden>
+        <img alt="" />
+      </div>
+      <div class="actions wrap customer-capture-actions">
+        <button class="button primary" type="button" data-customer-capture-photo>${customerCopy("capture")}</button>
+        <button class="button" type="button" data-customer-capture-retake hidden>${customerCopy("retake")}</button>
+        <button class="button primary" type="button" data-customer-capture-upload hidden>${customerCopy("upload")}</button>
+      </div>
+    </div>
+  `;
+  document.body.append(overlay);
+  state.customerWizard.captureModal = overlay;
+  const video = overlay.querySelector("video");
+  const canvas = overlay.querySelector("canvas");
+  const preview = overlay.querySelector(".customer-capture-preview");
+  const previewImg = overlay.querySelector("img");
+  const photoBtn = overlay.querySelector("[data-customer-capture-photo]");
+  const retakeBtn = overlay.querySelector("[data-customer-capture-retake]");
+  const uploadBtn = overlay.querySelector("[data-customer-capture-upload]");
+  let capturedDataUrl = "";
+
+  const stopStream = () => {
+    state.cameraStream?.getTracks()?.forEach((track) => track.stop());
+    state.cameraStream = null;
+  };
+  const closeModal = () => {
+    stopStream();
+    overlay.remove();
+    state.customerWizard.captureModal = null;
+  };
+  overlay.querySelector("[data-customer-capture-close]").addEventListener("click", closeModal);
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) closeModal();
+  });
+  photoBtn.addEventListener("click", async () => {
+    if (!video.videoWidth) return;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    capturedDataUrl = canvas.toDataURL("image/jpeg", 0.82);
+    previewImg.src = capturedDataUrl;
+    preview.hidden = false;
+    photoBtn.hidden = true;
+    retakeBtn.hidden = false;
+    uploadBtn.hidden = false;
+  });
+  retakeBtn.addEventListener("click", () => {
+    preview.hidden = true;
+    photoBtn.hidden = false;
+    retakeBtn.hidden = true;
+    uploadBtn.hidden = true;
+    capturedDataUrl = "";
+  });
+  uploadBtn.addEventListener("click", () => {
+    if (!capturedDataUrl) return;
+    setCustomerDocUploading(docType, true);
+    closeModal();
+    window.setTimeout(() => {
+      state.documents[docType] = capturedDataUrl;
+      setCustomerDocUploading(docType, false);
+      renderCustomerStepErrors();
+    }, 450);
+  });
+    navigator.mediaDevices?.getUserMedia?.({ video: { facingMode: "environment" }, audio: false })
+    .then((stream) => {
+      state.cameraStream = stream;
+      video.srcObject = stream;
+    })
+    .catch(() => {
+      overlay.querySelector(".customer-capture-scanner").insertAdjacentHTML("beforeend", `<p class="error">Camera unavailable. Use a browser with camera permission.</p>`);
+    });
 }
 
 function renderCustomerReview() {
   const summary = document.querySelector("#customer-review-summary");
   if (!summary) return;
   if (!state.car) {
-    summary.innerHTML = `<p class="error">Verify the car before review.</p>`;
+    summary.innerHTML = `<p class="error">${customerCopy("carCopy")}</p>`;
     return;
   }
   const docs = CUSTOMER_REQUIRED_DOCS.map((docType) => {
     const ok = Boolean(state.documents[docType]);
-    return `<li><strong>${DOC_LABELS[docType]}:</strong> <span class="${ok ? "ok" : "error"}">${ok ? "Captured" : "Missing"}</span></li>`;
+    return `<li><strong>${customerCurrentDocTypeLabel(docType)}:</strong> <span class="${ok ? "ok" : "error"}">${ok ? "Captured" : "Missing"}</span></li>`;
   }).join("");
   summary.innerHTML = `
     <div class="review-grid">
       <div>
-        <h3>Car</h3>
+        <h3>${customerCopy("carTitle")}</h3>
         <p><strong>VIN:</strong> ${escapeHtml(state.car.vin)}</p>
         <p><strong>Vehicle:</strong> ${escapeHtml([state.car.brand, state.car.model, state.car.year].filter(Boolean).join(" "))}</p>
         <p><strong>Color:</strong> ${escapeHtml(state.car.color || "—")}</p>
       </div>
       <div>
-        <h3>Customer</h3>
-        <p><strong>Name:</strong> ${escapeHtml(customerFieldValue("#customer-name") || "—")}</p>
-        <p><strong>Phone:</strong> ${escapeHtml(customerFieldValue("#customer-phone") || "—")}</p>
-        <p><strong>Email:</strong> ${escapeHtml(customerFieldValue("#customer-email") || "—")}</p>
+        <h3>${customerCopy("customerTitle")}</h3>
+        <p><strong>${customerCopy("fullName")}:</strong> ${escapeHtml(customerFieldValue("#customer-full-name") || "—")}</p>
+        <p><strong>${customerCopy("mobile")}:</strong> ${escapeHtml(customerFieldValue("#customer-mobile") || "—")}</p>
+        <p><strong>${customerCopy("emailLabel")}:</strong> ${escapeHtml(customerFieldValue("#customer-email") || "—")}</p>
       </div>
       <div class="full-span">
-        <h3>Documents</h3>
+        <h3>${customerCopy("docsTitle")}</h3>
         <ul class="review-list">${docs}</ul>
       </div>
     </div>
   `;
 }
 
+function customerFullAddress() {
+  return [
+    customerFieldValue("#customer-address"),
+    customerFieldValue("#customer-neighborhood"),
+    customerFieldValue("#customer-city"),
+    customerFieldValue("#customer-governorate"),
+  ].filter(Boolean).join(", ");
+}
+
+function renderCustomerCompletion(result) {
+  const completion = document.querySelector("#customer-complete-message");
+  if (!completion) return;
+  const activationId = result?.activation?.id || "";
+  completion.innerHTML = card(customerCopy("completeTitle"), `
+    <p>${customerCopy("completeCopy")}</p>
+    ${activationId ? `<p><strong>Activation ID:</strong> ${escapeHtml(activationId)}</p>` : ""}
+    ${activationId ? `<p><a class="button" href="/status?id=${encodeURIComponent(activationId)}">Check status</a></p>` : ""}
+  `);
+}
+
+function buildActivationPayload() {
+  return {
+    vin: state.car.vin,
+    token: state.token,
+    customer: {
+      language: state.customerWizard.language || "en",
+      entityType: state.customerWizard.entityType || "individual",
+      fullName: customerFieldValue("#customer-full-name"),
+      name: customerFieldValue("#customer-full-name"),
+      addressLine1: customerFieldValue("#customer-address"),
+      neighborhood: customerFieldValue("#customer-neighborhood"),
+      city: customerFieldValue("#customer-city"),
+      governorate: customerFieldValue("#customer-governorate"),
+      fullAddress: customerFullAddress(),
+      address: customerFullAddress(),
+      email: customerFieldValue("#customer-email"),
+      mobile: customerFieldValue("#customer-mobile"),
+      phone: customerFieldValue("#customer-mobile"),
+      mobileVerified: state.customerWizard.mobileVerified,
+      mobileVerifiedAt: state.customerWizard.mobileVerified ? new Date().toISOString() : "",
+      mobileVerificationId: state.customerWizard.mobileVerificationId,
+    },
+    documents: state.documents,
+  };
+}
+
 async function validateCustomerStep(step) {
   clearCustomerStepErrors(step);
-  if (step === 1) {
+  if (step === 1) return Boolean(state.customerWizard.language);
+  if (step === 3) {
     const token = customerFieldValue("#customer-token");
     const vin = customerFieldValue("#customer-vin-lookup");
     if (!token && !vin) {
-      state.customerWizard.errors[1] = {
+      state.customerWizard.errors[3] = {
         token: "Enter a QR token or VIN.",
         vin: "Enter a QR token or VIN.",
-        general: "Verify the car before moving to the next step.",
+        general: customerCopy("carCopy"),
       };
       renderCustomerStepErrors();
       return false;
@@ -665,33 +1059,50 @@ async function validateCustomerStep(step) {
     if (!lookupSucceeded) return false;
     return true;
   }
-  if (step === 2) {
-    const name = customerFieldValue("#customer-name");
-    const phone = customerFieldValue("#customer-phone");
-    const email = customerFieldValue("#customer-email");
-    const errors = {};
-    if (!name) errors.name = "Customer name is required.";
-    if (!phone) errors.phone = "WhatsApp phone number is required.";
-    else if (!customerPhoneIsValid(phone)) errors.phone = "Enter a valid phone number.";
-    if (email && !customerEmailIsValid(email)) errors.email = "Enter a valid email address.";
-    if (Object.keys(errors).length) {
-      errors.general = "Fix the highlighted customer fields before continuing.";
-      state.customerWizard.errors[2] = errors;
+  if (step === 4) {
+    const docErrors = {};
+    CUSTOMER_REQUIRED_DOCS.forEach((docType) => {
+      if (!state.documents[docType]) docErrors[docType] = "Capture this document before continuing.";
+    });
+    if (customerAnyUploading()) {
+      state.customerWizard.errors[4] = {
+        general: "Wait for all document uploads to finish.",
+        docs: docErrors,
+      };
+      renderCustomerStepErrors();
+      return false;
+    }
+    if (Object.keys(docErrors).length) {
+      state.customerWizard.errors[4] = {
+        general: "Capture all required documents before continuing.",
+        docs: docErrors,
+      };
       renderCustomerStepErrors();
       return false;
     }
     return true;
   }
-  if (step === 3) {
+  if (step === 5) {
+    const fullName = customerFieldValue("#customer-full-name");
+    const addressLine1 = customerFieldValue("#customer-address");
+    const neighborhood = customerFieldValue("#customer-neighborhood");
+    const city = customerFieldValue("#customer-city");
+    const governorate = customerFieldValue("#customer-governorate");
+    const mobile = customerFieldValue("#customer-mobile");
+    const email = customerFieldValue("#customer-email");
     const errors = {};
-    const docErrors = {};
-    CUSTOMER_REQUIRED_DOCS.forEach((docType) => {
-      if (!state.documents[docType]) docErrors[docType] = "Capture this document before continuing.";
-    });
-    if (Object.keys(docErrors).length) {
-      errors.docs = docErrors;
-      errors.general = "Capture all required documents before continuing.";
-      state.customerWizard.errors[3] = errors;
+    if (!fullName) errors.fullName = "Customer name is required.";
+    if (!addressLine1) errors.addressLine1 = "Address is required.";
+    if (!neighborhood) errors.neighborhood = "Neighborhood is required.";
+    if (!city) errors.city = "City is required.";
+    if (!governorate) errors.governorate = "Governorate is required.";
+    if (!mobile) errors.mobile = "Mobile number is required.";
+    else if (!customerPhoneIsValid(mobile)) errors.mobile = "Enter a valid mobile number.";
+    if (email && !customerEmailIsValid(email)) errors.email = "Enter a valid email address.";
+    if (!state.customerWizard.mobileVerified) errors.mobile = "Verify the mobile number through WhatsApp.";
+    if (Object.keys(errors).length) {
+      errors.general = "Fix the highlighted customer fields before continuing.";
+      state.customerWizard.errors[5] = errors;
       renderCustomerStepErrors();
       return false;
     }
@@ -700,17 +1111,83 @@ async function validateCustomerStep(step) {
   return true;
 }
 
-function buildActivationPayload() {
-  return {
-    vin: state.car.vin,
-    token: state.token,
-    customer: {
-      name: customerFieldValue("#customer-name"),
-      phone: customerFieldValue("#customer-phone"),
-      email: customerFieldValue("#customer-email"),
-    },
-    documents: state.documents,
-  };
+function customerStopMobileVerificationPolling() {
+  if (state.customerWizard.mobileVerificationPollTimer) {
+    clearInterval(state.customerWizard.mobileVerificationPollTimer);
+    state.customerWizard.mobileVerificationPollTimer = null;
+  }
+}
+
+async function customerRefreshMobileVerificationStatus() {
+  const verificationId = state.customerWizard.mobileVerificationId;
+  if (!verificationId) return false;
+  try {
+    const status = await api(`/api/customer/mobile-verify/status?id=${encodeURIComponent(verificationId)}`);
+    if (status.verified) {
+      state.customerWizard.mobileVerified = true;
+      customerStopMobileVerificationPolling();
+      const panel = document.querySelector("#customer-mobile-verify-status");
+      if (panel) {
+        panel.innerHTML = `<p class="ok">${customerCopy("mobileVerified")}</p>`;
+      }
+      renderCustomerStepErrors();
+      return true;
+    }
+    return false;
+  } catch (error) {
+    state.customerWizard.errors[5] = {
+      ...(state.customerWizard.errors[5] || {}),
+      mobile: error.message,
+    };
+    renderCustomerStepErrors();
+    return false;
+  }
+}
+
+function customerVerifyMobile() {
+  const mobile = customerFieldValue("#customer-mobile");
+  if (!customerPhoneIsValid(mobile)) {
+    state.customerWizard.errors[5] = {
+      ...(state.customerWizard.errors[5] || {}),
+      mobile: "Enter a valid mobile number before verification.",
+      general: "Enter a valid mobile number before verification.",
+    };
+    renderCustomerStepErrors();
+    return;
+  }
+  customerStopMobileVerificationPolling();
+  state.customerWizard.mobileVerified = false;
+  state.customerWizard.mobileVerificationSent = true;
+  api("/api/customer/mobile-verify/start", {
+    method: "POST",
+    body: JSON.stringify({
+      mobile,
+      language: state.customerWizard.language || "en",
+    }),
+  }).then((result) => {
+    state.customerWizard.mobileVerificationId = result.verificationId;
+    state.customerWizard.mobileVerificationCode = result.code;
+    const waUrl = result.whatsappUrl;
+    const panel = document.querySelector("#customer-mobile-verify-status");
+    if (panel) {
+      panel.innerHTML = `
+        <p class="hint">${customerCopy("mobileCode")}: <strong>${escapeHtml(result.code)}</strong></p>
+        <p class="hint">Open WhatsApp, send the message to the server, then wait for verification.</p>
+        <p><a class="button primary" target="_blank" rel="noreferrer" href="${waUrl}">${customerCopy("sendCode")}</a></p>
+        <p class="hint">${customerCopy("mobileVerified")}: ${state.customerWizard.mobileVerified ? "yes" : "waiting"}</p>
+      `;
+    }
+    customerRefreshMobileVerificationStatus();
+    state.customerWizard.mobileVerificationPollTimer = window.setInterval(customerRefreshMobileVerificationStatus, 2500);
+    renderCustomerStepErrors();
+  }).catch((error) => {
+    state.customerWizard.errors[5] = {
+      ...(state.customerWizard.errors[5] || {}),
+      mobile: error.message,
+      general: error.message,
+    };
+    renderCustomerStepErrors();
+  });
 }
 
 function escapeHtml(value) {
@@ -749,15 +1226,23 @@ function auditorInputValue(value) {
   return escapeAttr(value ?? "");
 }
 
+function auditorDateInputValue(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return "";
+  const direct = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  return direct ? direct[1] : text;
+}
+
 function auditorFieldId(activationId, section, field) {
   return `auditor-${activationId}-${section}-${field}`;
 }
 
 function renderAuditorFieldRow({ activationId, section, field, label, original, value, textarea = false, type = "text", placeholder = "" }) {
   const inputId = auditorFieldId(activationId, section, field);
+  const inputValue = type === "date" ? auditorDateInputValue(value) : auditorInputValue(value);
   const inputHtml = textarea
     ? `<textarea id="${inputId}" name="${section}.${field}" placeholder="${escapeAttr(placeholder)}" readonly>${escapeHtml(value)}</textarea>`
-    : `<input id="${inputId}" name="${section}.${field}" type="${type}" value="${auditorInputValue(value)}" placeholder="${escapeAttr(placeholder)}" readonly />`;
+    : `<input id="${inputId}" name="${section}.${field}" type="${type}" value="${inputValue}" placeholder="${escapeAttr(placeholder)}" readonly />`;
   return `
     <tr>
       <td class="auditor-field-name">${escapeHtml(label)}</td>
@@ -839,7 +1324,14 @@ function openAuditorActivationModal(activationId) {
   const documents = activation.documents || {};
   const summaryChips = [
     activation.status ? `<span class="chip status">${escapeHtml(activation.status)}</span>` : "",
-    activation.whatsapp?.verified ? `<span class="chip ok-chip">WhatsApp verified</span>` : `<span class="chip">WhatsApp pending</span>`,
+    (review.customer?.mobileVerified ?? activation.customer?.mobileVerified)
+      ? `<span class="chip ok-chip">Customer mobile verified</span>`
+      : `<span class="chip">Customer mobile pending</span>`,
+    activation.status === "approved"
+      ? `<span class="chip ok-chip">Activation approved</span>`
+      : activation.status === "rejected"
+        ? `<span class="chip danger-chip">Activation rejected</span>`
+        : `<span class="chip">Activation review pending</span>`,
     review?.editedAt ? `<span class="chip">Reviewed ${new Date(review.editedAt).toLocaleString()}</span>` : `<span class="chip">No review yet</span>`,
   ].filter(Boolean).join("");
   openAuditorModal(`
@@ -850,6 +1342,8 @@ function openAuditorActivationModal(activationId) {
         <p class="hint">Compare the scanned documents with the original and edited data before you approve.</p>
       </div>
       <div class="actions wrap">
+        <button class="button" type="button" data-resend-customer-email>Resend customer email</button>
+        <button class="button" type="button" data-resend-notifications>Resend emails</button>
         <button class="button" type="button" data-close-auditor-modal>Close</button>
       </div>
     </div>
@@ -981,6 +1475,16 @@ function openAuditorActivationModal(activationId) {
                 type: "number",
                 placeholder: "36",
               })}
+              ${renderAuditorFieldRow({
+                activationId: activation.id,
+                section: "car",
+                field: "warrantyStartDate",
+                label: "Warranty start date",
+                original: activation.warrantyStartDate || auditorOriginalValue(activation, "car", "warrantyStartDate"),
+                value: auditorValue(review, activation, "car", "warrantyStartDate") || activation.warrantyStartDate || activation.car?.warrantyStartDate || "",
+                type: "date",
+                placeholder: "YYYY-MM-DD",
+              })}
             </tbody>
           </table>
         </section>
@@ -1083,6 +1587,28 @@ function openAuditorActivationModal(activationId) {
   document.querySelector("#auditor-save").addEventListener("click", () => saveAuditorReview(activation.id, form));
   document.querySelector("#auditor-approve").addEventListener("click", () => saveAuditorDecision(activation.id, "approve", form));
   document.querySelector("#auditor-reject").addEventListener("click", () => saveAuditorDecision(activation.id, "reject", form));
+  document.querySelector("[data-resend-customer-email]")?.addEventListener("click", async () => {
+    try {
+      const result = await api("/api/admin/activations/resend-customer-email", {
+        method: "POST",
+        body: JSON.stringify({ activationId: activation.id }),
+      });
+      alert(`Customer email resent for ${result.activationId}`);
+    } catch (error) {
+      alert(error.message);
+    }
+  });
+  document.querySelector("[data-resend-notifications]")?.addEventListener("click", async () => {
+    try {
+      const result = await api("/api/admin/activations/resend-notifications", {
+        method: "POST",
+        body: JSON.stringify({ activationId: activation.id }),
+      });
+      alert(`Notification resend completed for ${result.activationId}`);
+    } catch (error) {
+      alert(error.message);
+    }
+  });
 }
 
 function extractTokenFromQr(value) {
@@ -1135,6 +1661,7 @@ async function scanQrToInput(inputSelector) {
           input.value = extractTokenFromQr(codes[0].rawValue);
           stop();
           input.dispatchEvent(new Event("change"));
+          if (inputSelector === "#customer-token") await lookupCar();
           return;
         }
       } else if (window.jsQR && video.videoWidth) {
@@ -1147,6 +1674,7 @@ async function scanQrToInput(inputSelector) {
           input.value = extractTokenFromQr(code.data);
           stop();
           input.dispatchEvent(new Event("change"));
+          if (inputSelector === "#customer-token") await lookupCar();
           return;
         }
       }
@@ -1189,6 +1717,7 @@ function decodeQrFromFileInput(fileInputSelector, targetInputSelector, afterDeco
         const input = document.querySelector(targetInputSelector);
         input.value = extractTokenFromQr(code.data);
         fileInput.value = "";
+        if (targetInputSelector === "#customer-token") await lookupCar();
         if (afterDecode) await afterDecode();
       };
       img.src = reader.result;
@@ -3033,6 +3562,18 @@ async function fetchQrTokens() {
   return api("/api/admin/qr");
 }
 
+async function fetchQrPrintTasks() {
+  return api("/api/admin/qr/print-tasks");
+}
+
+async function updateQrPrintTaskStatus(taskId, status) {
+  if (!taskId || !status) return null;
+  return api("/api/admin/qr/print-tasks/status", {
+    method: "POST",
+    body: JSON.stringify({ taskId, status }),
+  });
+}
+
 function formatQrStamp(value) {
   if (!value) return "";
   try {
@@ -3057,6 +3598,47 @@ function qrTimeline(qr) {
       ${points.map(([label, value]) => `<span><strong>${label}:</strong> ${formatQrStamp(value)}</span>`).join("")}
     </div>
   `;
+}
+
+function qrPrintTaskStatusLabel(status) {
+  return ({
+    queued: "Queued",
+    print_dialog_opened: "Print dialog opened",
+    completed: "Completed",
+  })[String(status || "").trim()] || (status || "Unknown");
+}
+
+function renderQrPrintTasks(tasks) {
+  if (!tasks.length) {
+    return `<p class="hint">No print tasks yet.</p>`;
+  }
+  return `
+    <div class="qr-print-task-list">
+      ${tasks.map((task) => `
+        <article class="panel qr-print-task-card">
+          <div class="section-title">
+            <div>
+              <h3>${escapeHtml(task.id)}</h3>
+              <p class="hint">${escapeHtml(qrPrintTaskStatusLabel(task.status))}</p>
+            </div>
+            <span class="chip">${Number(task.count || task.tokens?.length || 0)} QR</span>
+          </div>
+          <p><strong>Created:</strong> ${escapeHtml(formatQrStamp(task.createdAt) || "-")}</p>
+          <p><strong>By:</strong> ${escapeHtml(task.createdBy || "-")}</p>
+          <p><strong>Tokens:</strong> ${escapeHtml((task.tokens || []).join(", ") || "-")}</p>
+        </article>
+      `).join("")}
+    </div>
+  `;
+}
+
+async function refreshQrPrintTasks() {
+  const tasks = await fetchQrPrintTasks();
+  state.qrPrintTasks = tasks;
+  document.querySelectorAll("[data-qr-print-tasks]").forEach((node) => {
+    node.innerHTML = renderQrPrintTasks(tasks);
+  });
+  return tasks;
 }
 
 function setQrSelection(token, selected) {
@@ -3244,14 +3826,23 @@ async function commitQrDrafts(tokens, options = {}) {
   try {
     const result = await api("/api/admin/qr/commit", {
       method: "POST",
-      body: JSON.stringify({ tokens: batch }),
+      body: JSON.stringify({ tokens: batch, createPrintTask: printAfter }),
     });
     await refreshQrManage();
+    await refreshQrPrintTasks().catch(() => null);
     if (printAfter) {
+      const printTaskId = result.printTask?.id || "";
+      if (printTaskId) {
+        await updateQrPrintTaskStatus(printTaskId, "print_dialog_opened").catch(() => null);
+      }
       const finish = async () => {
         window.removeEventListener("afterprint", finish);
+        if (printTaskId) {
+          await updateQrPrintTaskStatus(printTaskId, "completed").catch(() => null);
+        }
         state.qrDraftTokens = [];
         await refreshQrGenerate();
+        await refreshQrPrintTasks().catch(() => null);
         navigate("/qr/manage");
       };
       window.addEventListener("afterprint", finish);
@@ -3297,6 +3888,15 @@ async function qrGenerateView() {
       </div>
     </section>
     <section class="qr-grid" id="qr-list"></section>
+    <section class="panel">
+      <div class="section-title">
+        <div>
+          <h2>Recent print tasks</h2>
+          <p class="hint">Tasks created from Print & save appear here.</p>
+        </div>
+      </div>
+      <div data-qr-print-tasks></div>
+    </section>
   `;
   document.querySelector("#generate-qr").addEventListener("click", async () => {
     const count = document.querySelector("#qr-count").value;
@@ -3318,11 +3918,16 @@ async function qrGenerateView() {
     await refreshQrGenerate();
   });
   await refreshQrGenerate();
+  await refreshQrPrintTasks();
 }
 
 async function refreshQrManage() {
-  const tokens = await fetchQrTokens();
+  const [tokens, tasks] = await Promise.all([
+    fetchQrTokens(),
+    fetchQrPrintTasks().catch(() => []),
+  ]);
   state.qrTokens = tokens;
+  state.qrPrintTasks = tasks;
   const search = document.querySelector("#qr-search")?.value.trim().toLowerCase() || "";
   const statusFilter = document.querySelector("#qr-status-filter")?.value || "";
   const filtered = tokens.filter((qr) => {
@@ -3337,6 +3942,9 @@ async function refreshQrManage() {
   bindQrCardActions(grid);
   const counter = document.querySelector("#qr-selected-count");
   if (counter) counter.textContent = `${state.qrSelection.length} selected`;
+  document.querySelectorAll("[data-qr-print-tasks]").forEach((node) => {
+    node.innerHTML = renderQrPrintTasks(tasks);
+  });
 }
 
 async function qrManageView() {
@@ -3380,6 +3988,15 @@ async function qrManageView() {
         <button class="button danger" data-bulk-qr-status="lost">Mark lost</button>
         <button class="button danger" data-bulk-qr-status="replaced">Mark replaced</button>
       </div>
+    </section>
+    <section class="panel">
+      <div class="section-title">
+        <div>
+          <h2>Recent print tasks</h2>
+          <p class="hint">Track QR print batches created from the generator.</p>
+        </div>
+      </div>
+      <div data-qr-print-tasks></div>
     </section>
     <section class="qr-grid" id="qr-manage-list"></section>
   `;
@@ -3460,94 +4077,113 @@ async function pdiView() {
 
 async function activateView() {
   renderTemplate("activate-view");
+  state.car = null;
+  state.documents = {};
+  state.cameraStream = null;
+  customerStopMobileVerificationPolling();
+  state.customerWizard.step = 1;
+  state.customerWizard.language = "";
+  state.customerWizard.entityType = "individual";
+  state.customerWizard.mobileVerified = false;
+  state.customerWizard.mobileVerificationCode = "";
+  state.customerWizard.mobileVerificationId = "";
+  state.customerWizard.mobileVerificationSent = false;
+  state.customerWizard.captureModal = null;
+  state.customerWizard.pendingUploads = {};
+  clearCustomerWizardErrors();
   const params = new URLSearchParams(location.search);
   const token = params.get("t") || "";
   state.token = token;
   document.querySelector("#customer-token").value = token;
-  [
-    "#customer-token",
-    "#customer-vin-lookup",
-    "#customer-name",
-    "#customer-phone",
-    "#customer-email",
-  ].forEach((selector) => {
-    document.querySelector(selector)?.addEventListener("input", () => {
-      if (selector === "#customer-token" || selector === "#customer-vin-lookup") {
-        state.car = null;
-        clearCustomerStepErrors(1);
-        document.querySelector("#car-card").innerHTML = "";
-      }
-      if (selector === "#customer-name" || selector === "#customer-phone" || selector === "#customer-email") {
-        clearCustomerStepErrors(2);
-      }
-      renderCustomerStepErrors();
+  renderCustomerStepVisibility();
+  document.querySelectorAll("[data-lang]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.customerWizard.language = button.dataset.lang;
+      state.customerWizard.step = 2;
+      clearCustomerStepErrors(1);
+      renderCustomerStepVisibility();
+      setCustomerWizardStep(2);
     });
   });
-  document.querySelector("#customer-step-1-next").addEventListener("click", async () => {
-    if (await validateCustomerStep(1)) setCustomerWizardStep(2);
+  document.querySelectorAll("[data-entity-type]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.customerWizard.entityType = button.dataset.entityType;
+      renderCustomerStepVisibility();
+      renderDocStatus();
+    });
   });
-  document.querySelector("#customer-step-2-next").addEventListener("click", async () => {
-    if (await validateCustomerStep(2)) setCustomerWizardStep(3);
-  });
-  document.querySelector("#customer-step-3-next").addEventListener("click", async () => {
+  document.querySelector("#customer-next-2").addEventListener("click", () => setCustomerWizardStep(3));
+  document.querySelector("#customer-next-3").addEventListener("click", async () => {
     if (await validateCustomerStep(3)) setCustomerWizardStep(4);
   });
+  document.querySelector("#customer-next-4").addEventListener("click", async () => {
+    if (await validateCustomerStep(4)) setCustomerWizardStep(5);
+  });
+  document.querySelector("#customer-next-5").addEventListener("click", async () => {
+    if (await validateCustomerStep(5)) setCustomerWizardStep(6);
+  });
+  document.querySelector("#customer-submit").addEventListener("click", submitActivation);
+  document.querySelector("#customer-mobile-verify").addEventListener("click", customerVerifyMobile);
   document.querySelector("#doc-status").addEventListener("click", (event) => {
     const button = event.target.closest("[data-doc]");
-    if (button) captureDocument(button.dataset.doc);
+    if (button) startCustomerCaptureModal(button.dataset.doc);
   });
   document.querySelector("#scan-customer-qr").addEventListener("click", async () => {
     await scanQrToInput("#customer-token");
   });
-  decodeQrFromFileInput("#upload-customer-qr", "#customer-token", lookupCar);
-  document.querySelector("#submit-activation").addEventListener("click", submitActivation);
-  document.querySelector("#manual-doc-upload").addEventListener("change", handleManualUpload);
-  renderCustomerStepper();
-  renderCustomerStepErrors();
-  renderDocStatus();
-  if (token) await lookupCar();
-  setCustomerWizardStep(1);
-}
-
-function handleManualUpload(event) {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  if (!file.type.startsWith("image/")) {
-    alert("Please choose a JPG or PNG image.");
-    return;
+  decodeQrFromFileInput("#upload-customer-qr", "#customer-token");
+  [
+    "#customer-token",
+    "#customer-vin-lookup",
+    "#customer-full-name",
+    "#customer-address",
+    "#customer-neighborhood",
+    "#customer-city",
+    "#customer-governorate",
+    "#customer-email",
+    "#customer-mobile",
+  ].forEach((selector) => {
+    document.querySelector(selector)?.addEventListener("input", () => {
+      if (selector === "#customer-token" || selector === "#customer-vin-lookup") {
+        state.car = null;
+        document.querySelector("#car-card").innerHTML = "";
+        clearCustomerStepErrors(1);
+        clearCustomerStepErrors(3);
+      }
+      if (selector === "#customer-full-name" || selector === "#customer-address" || selector === "#customer-neighborhood" || selector === "#customer-city" || selector === "#customer-governorate" || selector === "#customer-email" || selector === "#customer-mobile") {
+        clearCustomerStepErrors(5);
+      }
+      if (selector === "#customer-mobile") {
+        customerStopMobileVerificationPolling();
+        state.customerWizard.mobileVerified = false;
+        state.customerWizard.mobileVerificationId = "";
+        state.customerWizard.mobileVerificationCode = "";
+        document.querySelector("#customer-mobile-verify-status").innerHTML = "";
+        state.customerWizard.errors[5] = {};
+      }
+      renderCustomerStepErrors();
+    });
+  });
+  if (token) {
+    document.querySelector("#customer-token").value = token;
+    lookupCar().catch(() => {});
   }
-  const docType = document.querySelector("#upload-doc-type").value;
-  const reader = new FileReader();
-  reader.onload = () => {
-    state.documents[docType] = reader.result;
-    const docErrors = customerErrorsForStep(3).docs || {};
-    if (docErrors[docType]) {
-      delete docErrors[docType];
-      state.customerWizard.errors[3] = Object.keys(docErrors).length
-        ? {
-            ...customerErrorsForStep(3),
-            docs: docErrors,
-          }
-        : {};
-    }
-    renderDocStatus();
-    renderCustomerStepErrors();
-    event.target.value = "";
-  };
-  reader.readAsDataURL(file);
+  renderCustomerStepVisibility();
 }
 
 async function lookupCar() {
   const token = customerFieldValue("#customer-token");
   const vin = customerFieldValue("#customer-vin-lookup");
-  state.customerWizard.errors[1] = {};
+  const routeToken = new URLSearchParams(location.search).get("t") || "";
+  state.customerWizard.errors[3] = {};
   renderCustomerStepErrors();
   try {
     const qs = token ? `token=${encodeURIComponent(token)}` : `vin=${encodeURIComponent(vin)}`;
     const result = await api(`/api/customer/lookup?${qs}`);
     state.car = result.car;
     state.token = token;
-    document.querySelector("#car-card").innerHTML = card("Car verified", `
+    clearCustomerStepErrors(1);
+    document.querySelector("#car-card").innerHTML = card(customerCopy("carTitle"), `
       <p><strong>VIN:</strong> ${result.car.vin}</p>
       <p><strong>Vehicle:</strong> ${result.car.brand} ${result.car.model} ${result.car.year}</p>
       <p><strong>Color:</strong> ${result.car.color}</p>
@@ -3556,113 +4192,46 @@ async function lookupCar() {
     return true;
   } catch (error) {
     state.car = null;
-    state.customerWizard.errors[1] = {
-      token: token ? error.message : "",
-      vin: !token && vin ? error.message : "",
-      general: error.message,
+    const blockedQrMessage = error?.data?.code === "qr_status_blocked"
+      ? customerQrFailureMessage(error.data?.qrStatus)
+      : "";
+    if (blockedQrMessage && token && routeToken && token === routeToken) {
+      state.customerWizard.errors[1] = { general: blockedQrMessage };
+      state.customerWizard.errors[3] = {};
+      renderCustomerStepErrors();
+      document.querySelector("#car-card").innerHTML = "";
+      setCustomerWizardStep(1);
+      return false;
+    }
+    const message = blockedQrMessage || error.message;
+    state.customerWizard.errors[3] = {
+      token: token ? message : "",
+      vin: !token && vin ? message : "",
+      general: message,
     };
     renderCustomerStepErrors();
-    document.querySelector("#car-card").innerHTML = `<p class="error">${error.message}</p>`;
+    document.querySelector("#car-card").innerHTML = `<p class="error">${message}</p>`;
     return false;
   }
 }
-
-async function startCamera() {
-  const video = document.querySelector("#camera");
-  if (!video || !navigator.mediaDevices?.getUserMedia) return;
-  try {
-    state.cameraStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "environment" },
-      audio: false,
-    });
-    video.srcObject = state.cameraStream;
-  } catch {
-    if (!document.querySelector(".scanner .camera-error")) {
-      document.querySelector(".scanner").insertAdjacentHTML("beforeend", "<p class='error camera-error'>Camera unavailable. Use a browser with camera permission.</p>");
-    }
-  }
-}
-
-function captureDocument(docType) {
-  const video = document.querySelector("#camera");
-  const canvas = document.querySelector("#snapshot");
-  if (!video?.videoWidth) {
-    alert("Camera is not ready yet.");
-    return;
-  }
-  canvas.width = video.videoWidth;
-  canvas.height = video.videoHeight;
-  const ctx = canvas.getContext("2d");
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  state.documents[docType] = canvas.toDataURL("image/jpeg", 0.82);
-  const docErrors = customerErrorsForStep(3).docs || {};
-  if (docErrors[docType]) {
-    delete docErrors[docType];
-    state.customerWizard.errors[3] = Object.keys(docErrors).length
-      ? {
-          ...customerErrorsForStep(3),
-          docs: docErrors,
-        }
-      : {};
-  }
-  renderDocStatus();
-  renderCustomerStepErrors();
-}
-
-function ensureCustomerCamera() {
-  if (state.cameraStream) return;
-  startCamera();
-}
-
-function renderDocStatus(errors = {}) {
-  const container = document.querySelector("#doc-status");
-  if (!container) return;
-  container.innerHTML = CUSTOMER_REQUIRED_DOCS.map((key) => {
-    const ok = Boolean(state.documents[key]);
-    const error = errors[key] || "";
-    return `
-      <button class="doc-card ${ok ? "ready" : ""} ${error ? "error-state" : ""}" type="button" data-doc="${key}">
-        <span class="doc-card-head">
-          <strong>${DOC_LABELS[key]}</strong>
-          <span class="chip">${ok ? "Captured" : "Required"}</span>
-        </span>
-        <span class="doc-card-copy">${error || (ok ? "Tap to recapture" : "Tap to capture")}</span>
-      </button>
-    `;
-  }).join("");
-}
-
 async function submitActivation() {
-  const carOk = await validateCustomerStep(1);
-  const customerOk = await validateCustomerStep(2);
-  const docsOk = await validateCustomerStep(3);
-  if (!carOk) {
-    setCustomerWizardStep(1);
-    return;
-  }
-  if (!customerOk) {
-    setCustomerWizardStep(2);
-    return;
-  }
-  if (!docsOk) {
-    setCustomerWizardStep(3);
-    return;
-  }
+  const carOk = await validateCustomerStep(3);
+  const docsOk = await validateCustomerStep(4);
+  const customerOk = await validateCustomerStep(5);
+  if (!state.customerWizard.language) return setCustomerWizardStep(1);
+  if (!carOk) return setCustomerWizardStep(3);
+  if (!docsOk) return setCustomerWizardStep(4);
+  if (!customerOk) return setCustomerWizardStep(5);
   try {
     const result = await api("/api/customer/activation", {
       method: "POST",
       body: JSON.stringify(buildActivationPayload()),
     });
-    setCustomerWizardStep(4);
-    document.querySelector("#activation-result").innerHTML = card("WhatsApp verification", `
-      <p>Your activation request was created.</p>
-      <p><strong>Activation ID:</strong> ${result.activation.id}</p>
-      <p><strong>Token:</strong> ${result.activation.whatsapp.token}</p>
-      <p>Click the button, press Send in WhatsApp, then return to the website.</p>
-      <p><a class="button primary" target="_blank" rel="noreferrer" href="${result.whatsappUrl}">Open WhatsApp</a></p>
-      <p><a class="button" href="/status?id=${encodeURIComponent(result.activation.id)}">Check activation status</a></p>
-      <p class="hint">For testing, use the WhatsApp flow or the admin import tools.</p>
-    `);
+    customerStopMobileVerificationPolling();
+    state.customerWizard.step = 6;
+    renderCustomerStepVisibility();
+    renderCustomerCompletion(result);
+    document.querySelector("#activation-result").innerHTML = "";
   } catch (error) {
     document.querySelector("#activation-result").innerHTML = `<p class="error">${error.message}</p>`;
   }
@@ -3685,6 +4254,10 @@ async function refreshStatus() {
   }
   try {
     const status = await api(`/api/customer/status?id=${encodeURIComponent(id)}`);
+    const whatsappLabel = status.whatsappStatusLabel || (status.whatsappVerified ? "verified" : "pending");
+    const whatsappMarkup = status.whatsappStatus === "verified"
+      ? "<span class='ok'>verified</span>"
+      : escapeHtml(whatsappLabel);
     const downloads = status.status === "approved" ? `
       <div class="actions wrap">
         <a class="button primary" href="${status.certificateUrl}">Download warranty certificate</a>
@@ -3693,7 +4266,7 @@ async function refreshStatus() {
     ` : "";
     target.innerHTML = card("Current status", `
       <p><strong>Status:</strong> <span class="status">${status.status}</span></p>
-      <p><strong>WhatsApp:</strong> ${status.whatsappVerified ? "<span class='ok'>verified</span>" : "pending"}</p>
+      <p><strong>WhatsApp:</strong> ${whatsappMarkup}</p>
       <p><strong>Vehicle:</strong> ${status.vehicle.brand} ${status.vehicle.model} ${status.vehicle.year}</p>
       <p><strong>VIN:</strong> ${status.vin}</p>
       ${status.auditorNotes ? `<p><strong>Auditor notes:</strong> ${status.auditorNotes}</p>` : ""}
@@ -3757,7 +4330,14 @@ async function refreshAuditor() {
         <span><strong>Docs:</strong> ${Object.values(activation.documents || {}).filter(Boolean).length}</span>
       </div>
       <div class="chip-list">
-        ${activation.whatsapp?.verified ? `<span class="chip ok-chip">WhatsApp verified</span>` : `<span class="chip">WhatsApp pending</span>`}
+        ${(activation.review?.customer?.mobileVerified ?? activation.customer?.mobileVerified)
+          ? `<span class="chip ok-chip">Customer mobile verified</span>`
+          : `<span class="chip">Customer mobile pending</span>`}
+        ${activation.status === "approved"
+          ? `<span class="chip ok-chip">Activation approved</span>`
+          : activation.status === "rejected"
+            ? `<span class="chip danger-chip">Activation rejected</span>`
+            : `<span class="chip">Activation review pending</span>`}
         ${activation.review?.editedAt ? `<span class="chip">Review saved</span>` : `<span class="chip">Needs review</span>`}
       </div>
     </button>
