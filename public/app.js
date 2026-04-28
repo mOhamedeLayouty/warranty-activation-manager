@@ -74,6 +74,41 @@ const PERMISSION_LABELS = {
   "pdi.link": "Link QR to VIN",
 };
 
+const SMTP_TEMPLATE_LABELS = {
+  activationCreatedCustomer: "Customer request received",
+  activationCreatedAuditor: "Auditor review request",
+  activationDecisionCustomer: "Customer decision notice",
+};
+
+const SMTP_TEMPLATE_VARS = [
+  "{{customerName}}",
+  "{{customerEmail}}",
+  "{{customerPhone}}",
+  "{{activationId}}",
+  "{{vin}}",
+  "{{carBrand}}",
+  "{{carModel}}",
+  "{{carYear}}",
+  "{{carName}}",
+  "{{status}}",
+  "{{decision}}",
+  "{{decisionLabel}}",
+  "{{statusUrl}}",
+  "{{certificateUrl}}",
+  "{{manualUrl}}",
+  "{{auditorUrl}}",
+  "{{customerWarrantyStatusUrl}}",
+  "{{warrantyCertificateDownloadUrl}}",
+  "{{ownerManualDownloadUrl}}",
+  "{{statusLinkHtml}}",
+  "{{certificateLinkHtml}}",
+  "{{manualLinkHtml}}",
+  "{{auditorLinkHtml}}",
+  "{{customerWarrantyStatusLinkHtml}}",
+  "{{warrantyCertificateDownloadLinkHtml}}",
+  "{{ownerManualDownloadLinkHtml}}",
+];
+
 async function api(path, options = {}) {
   const res = await fetch(path, {
     credentials: "same-origin",
@@ -1181,11 +1216,45 @@ async function renderAdminSection(sectionKey) {
           </div>
           <div id="smtp-result"></div>
         </div>
+        <div class="panel full-span">
+          <div class="section-title">
+            <div>
+              <h2>Email templates</h2>
+              <p class="hint">Create reusable email bodies with automatic links for status, manual download, and certificate download.</p>
+            </div>
+            <button class="button" id="save-smtp-template" type="button">Save template</button>
+          </div>
+          <div class="form-grid two-up">
+            <select id="smtp-template-key" class="full-span"></select>
+            <input id="smtp-template-subject" class="full-span" placeholder="Subject" />
+            <textarea id="smtp-template-text" class="full-span" rows="8" placeholder="Plain text body"></textarea>
+            <textarea id="smtp-template-html" class="full-span" rows="10" placeholder="HTML body"></textarea>
+          </div>
+          <div class="grid two compact">
+            <div class="panel template-help">
+              <h3>Available variables</h3>
+              <div class="chip-list" id="smtp-template-vars"></div>
+            </div>
+            <div class="panel template-help">
+              <h3>Preview links</h3>
+              <p class="hint">Use the raw URL variables when you want to build your own anchor tags.</p>
+              <ul class="template-link-list">
+                <li><code>{{statusUrl}}</code> customer warranty status page</li>
+                <li><code>{{certificateUrl}}</code> warranty certificate download</li>
+                <li><code>{{manualUrl}}</code> owner manual download</li>
+                <li><code>{{auditorUrl}}</code> auditor workspace link</li>
+              </ul>
+            </div>
+          </div>
+          <div id="smtp-template-result"></div>
+        </div>
       </section>
     `;
     document.querySelector("#refresh-smtp-settings").addEventListener("click", refreshNotificationsPage);
     document.querySelector("#save-smtp-settings").addEventListener("click", saveNotificationsSettings);
     document.querySelector("#test-smtp-settings").addEventListener("click", testNotificationsEmail);
+    document.querySelector("#save-smtp-template").addEventListener("click", saveNotificationsTemplate);
+    document.querySelector("#smtp-template-key").addEventListener("change", () => loadSelectedSmtpTemplate());
     await refreshNotificationsPage();
     return;
   }
@@ -2327,6 +2396,7 @@ async function refreshNotificationsPage() {
   const data = await api("/api/admin/settings/smtp");
   state.smtpSettingsData = data.smtp;
   const smtp = data.smtp || {};
+  const templates = smtp.templates || {};
   const setValue = (selector, value) => {
     const input = document.querySelector(selector);
     if (!input) return;
@@ -2345,6 +2415,13 @@ async function refreshNotificationsPage() {
   setValue("#smtp-reply-to", smtp.replyTo);
   setValue("#smtp-auditor-recipients", smtp.auditorRecipients);
   setValue("#smtp-test-recipient", smtp.testRecipient);
+  const templateSelect = document.querySelector("#smtp-template-key");
+  if (templateSelect) {
+    templateSelect.innerHTML = Object.entries(SMTP_TEMPLATE_LABELS).map(([key, label]) => `<option value="${key}">${label}</option>`).join("");
+    if (!state.smtpTemplateKey || !SMTP_TEMPLATE_LABELS[state.smtpTemplateKey]) state.smtpTemplateKey = "activationCreatedCustomer";
+    templateSelect.value = state.smtpTemplateKey;
+  }
+  renderSmtpTemplateEditor(templates, state.smtpTemplateKey || "activationCreatedCustomer");
   const result = document.querySelector("#smtp-result");
   if (result) {
     result.innerHTML = smtp.enabled
@@ -2353,9 +2430,37 @@ async function refreshNotificationsPage() {
   }
 }
 
+function renderSmtpTemplateEditor(templates, key) {
+  const template = templates?.[key] || {};
+  const subject = document.querySelector("#smtp-template-subject");
+  const text = document.querySelector("#smtp-template-text");
+  const html = document.querySelector("#smtp-template-html");
+  const vars = document.querySelector("#smtp-template-vars");
+  if (subject) subject.value = template.subject || "";
+  if (text) text.value = template.text || "";
+  if (html) html.value = template.html || "";
+  if (vars) {
+    vars.innerHTML = SMTP_TEMPLATE_VARS.map((variable) => `<span class="chip">${variable}</span>`).join("");
+  }
+}
+
+function loadSelectedSmtpTemplate() {
+  state.smtpTemplateKey = document.querySelector("#smtp-template-key")?.value || "activationCreatedCustomer";
+  renderSmtpTemplateEditor(state.smtpSettingsData?.templates || {}, state.smtpTemplateKey);
+}
+
 async function saveNotificationsSettings() {
   const result = document.querySelector("#smtp-result");
   try {
+    const currentTemplates = {
+      ...(state.smtpSettingsData?.templates || {}),
+    };
+    const currentKey = document.querySelector("#smtp-template-key")?.value || "activationCreatedCustomer";
+    currentTemplates[currentKey] = {
+      subject: document.querySelector("#smtp-template-subject")?.value || "",
+      text: document.querySelector("#smtp-template-text")?.value || "",
+      html: document.querySelector("#smtp-template-html")?.value || "",
+    };
     const payload = {
       enabled: document.querySelector("#smtp-enabled").checked,
       host: document.querySelector("#smtp-host").value,
@@ -2369,6 +2474,7 @@ async function saveNotificationsSettings() {
       replyTo: document.querySelector("#smtp-reply-to").value,
       auditorRecipients: document.querySelector("#smtp-auditor-recipients").value,
       testRecipient: document.querySelector("#smtp-test-recipient").value,
+      templates: currentTemplates,
     };
     const data = await api("/api/admin/settings/smtp", {
       method: "POST",
@@ -2380,6 +2486,47 @@ async function saveNotificationsSettings() {
         <p>Settings updated successfully.</p>
         <p class="hint">Password is preserved when the password field is left blank.</p>
       `);
+    }
+    await refreshNotificationsPage();
+  } catch (error) {
+    if (result) result.innerHTML = `<p class="error">${error.message}</p>`;
+  }
+}
+
+async function saveNotificationsTemplate() {
+  const result = document.querySelector("#smtp-template-result");
+  try {
+    const currentTemplates = {
+      ...(state.smtpSettingsData?.templates || {}),
+    };
+    const currentKey = document.querySelector("#smtp-template-key")?.value || "activationCreatedCustomer";
+    currentTemplates[currentKey] = {
+      subject: document.querySelector("#smtp-template-subject")?.value || "",
+      text: document.querySelector("#smtp-template-text")?.value || "",
+      html: document.querySelector("#smtp-template-html")?.value || "",
+    };
+    const payload = {
+      enabled: document.querySelector("#smtp-enabled").checked,
+      host: document.querySelector("#smtp-host").value,
+      port: document.querySelector("#smtp-port").value,
+      secure: document.querySelector("#smtp-secure").checked,
+      allowInvalidCert: document.querySelector("#smtp-allow-invalid-cert").checked,
+      user: document.querySelector("#smtp-user").value,
+      pass: document.querySelector("#smtp-pass").value,
+      fromName: document.querySelector("#smtp-from-name").value,
+      fromEmail: document.querySelector("#smtp-from-email").value,
+      replyTo: document.querySelector("#smtp-reply-to").value,
+      auditorRecipients: document.querySelector("#smtp-auditor-recipients").value,
+      testRecipient: document.querySelector("#smtp-test-recipient").value,
+      templates: currentTemplates,
+    };
+    const data = await api("/api/admin/settings/smtp", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    state.smtpSettingsData = data.smtp;
+    if (result) {
+      result.innerHTML = card("Template saved", `<p>${SMTP_TEMPLATE_LABELS[currentKey] || currentKey} updated successfully.</p>`);
     }
     await refreshNotificationsPage();
   } catch (error) {

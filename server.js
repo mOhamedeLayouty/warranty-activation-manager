@@ -53,6 +53,82 @@ const STAFF_ROLE_DEFAULT_PERMISSIONS = {
   sales: ["catalog.view", "catalog.edit"],
 };
 
+function defaultSmtpTemplates() {
+  return {
+    activationCreatedCustomer: {
+      subject: "Warranty request received - {{activationId}}",
+      text: [
+        "Hello {{customerName}},",
+        "",
+        "Your warranty activation request has been received.",
+        "Activation ID: {{activationId}}",
+        "Vehicle: {{vin}}",
+        "Status: {{status}}",
+        "",
+        "{{statusUrl}}",
+        "{{manualUrl}}",
+      ].join("\n"),
+      html: [
+        "<p>Hello {{customerName}},</p>",
+        "<p>Your warranty activation request has been received.</p>",
+        "<ul>",
+        "<li><strong>Activation ID:</strong> {{activationId}}</li>",
+        "<li><strong>Vehicle:</strong> {{vin}}</li>",
+        "<li><strong>Status:</strong> {{status}}</li>",
+        "</ul>",
+        "<p>{{statusLinkHtml}}</p>",
+        "<p>{{manualLinkHtml}}</p>",
+      ].join("\n"),
+    },
+    activationCreatedAuditor: {
+      subject: "New warranty activation for review - {{activationId}}",
+      text: [
+        "A new warranty activation is ready for review.",
+        "",
+        "Activation ID: {{activationId}}",
+        "Customer: {{customerName}}",
+        "Phone: {{customerPhone}}",
+        "Email: {{customerEmail}}",
+        "VIN: {{vin}}",
+        "",
+        "{{auditorUrl}}",
+      ].join("\n"),
+      html: [
+        "<p>A new warranty activation is ready for review.</p>",
+        "<ul>",
+        "<li><strong>Activation ID:</strong> {{activationId}}</li>",
+        "<li><strong>Customer:</strong> {{customerName}}</li>",
+        "<li><strong>Phone:</strong> {{customerPhone}}</li>",
+        "<li><strong>Email:</strong> {{customerEmail}}</li>",
+        "<li><strong>VIN:</strong> {{vin}}</li>",
+        "</ul>",
+        "<p>{{auditorLinkHtml}}</p>",
+      ].join("\n"),
+    },
+    activationDecisionCustomer: {
+      subject: "Warranty activation {{decisionLabel}} - {{activationId}}",
+      text: [
+        "Your warranty activation request has been {{decisionLabel}}.",
+        "",
+        "Activation ID: {{activationId}}",
+        "Vehicle: {{vin}}",
+        "",
+        "{{statusUrl}}",
+        "{{certificateUrl}}",
+      ].join("\n"),
+      html: [
+        "<p>Your warranty activation request has been <strong>{{decisionLabel}}</strong>.</p>",
+        "<ul>",
+        "<li><strong>Activation ID:</strong> {{activationId}}</li>",
+        "<li><strong>Vehicle:</strong> {{vin}}</li>",
+        "</ul>",
+        "<p>{{statusLinkHtml}}</p>",
+        "<p>{{certificateLinkHtml}}</p>",
+      ].join("\n"),
+    },
+  };
+}
+
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
 const DATA_DIR = path.join(ROOT, "data");
@@ -106,6 +182,7 @@ function defaultStore() {
         replyTo: "",
         auditorRecipients: "",
         testRecipient: "",
+        templates: defaultSmtpTemplates(),
         updatedAt: createdAt,
       },
       brands: [],
@@ -764,7 +841,87 @@ function publicSmtpSettings(db) {
     replyTo: smtp.replyTo || "",
     auditorRecipients: smtp.auditorRecipients || "",
     testRecipient: smtp.testRecipient || "",
+    templates: normalizeSmtpTemplates(smtp.templates),
     updatedAt: smtp.updatedAt || "",
+  };
+}
+
+function normalizeSmtpTemplates(rawTemplates) {
+  const defaults = defaultSmtpTemplates();
+  const templates = rawTemplates || {};
+  return Object.fromEntries(Object.entries(defaults).map(([key, fallback]) => {
+    const template = templates[key] || {};
+    return [key, {
+      subject: String(template.subject || fallback.subject || "").trim(),
+      text: String(template.text || fallback.text || "").trim(),
+      html: String(template.html || fallback.html || "").trim(),
+    }];
+  }));
+}
+
+function renderMailTemplate(template, variables = {}, { html = false } = {}) {
+  const source = String(template || "");
+  return source.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (match, key) => {
+    const value = variables[key];
+    if (value == null) return "";
+    const text = String(value);
+    if (html && key.endsWith("Html")) return text;
+    return html ? escapeHtml(text) : text;
+  });
+}
+
+function buildMailVariables(db, activation, extra = {}) {
+  const car = extra.car || db.cars.find((item) => item.vin === activation.vin) || {};
+  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
+  const statusUrl = `${baseUrl}/status?id=${encodeURIComponent(activation.id)}`;
+  const certificateUrl = activation.status === "approved" || extra.certificateUrl
+    ? `${baseUrl}/api/customer/certificate?id=${encodeURIComponent(activation.id)}`
+    : "";
+  const manualPath = resolveModelManualUrl(db, car);
+  const manualUrl = manualPath ? `${baseUrl}${manualPath.startsWith("/") ? "" : "/"}${manualPath}` : "";
+  const auditorUrl = `${baseUrl}/auditor`;
+  return {
+    activationId: activation.id || "",
+    customerName: activation.customer?.name || "",
+    customerEmail: activation.customer?.email || "",
+    customerPhone: activation.customer?.phone || "",
+    vin: activation.vin || "",
+    carBrand: car.brand || "",
+    carModel: car.model || "",
+    carYear: car.year || "",
+    carName: [car.brand, car.model, car.year].filter(Boolean).join(" ").trim(),
+    status: activation.status || "",
+    decision: extra.decision || activation.status || "",
+    decisionLabel: extra.decisionLabel || (activation.status === "approved" ? "Approved" : activation.status === "rejected" ? "Rejected" : activation.status || ""),
+    statusUrl,
+    certificateUrl,
+    manualUrl,
+    auditorUrl,
+    customerWarrantyStatusUrl: statusUrl,
+    warrantyCertificateDownloadUrl: certificateUrl,
+    ownerManualDownloadUrl: manualUrl,
+    statusLinkHtml: `<a href="${escapeHtml(statusUrl)}">Check warranty status</a>`,
+    certificateLinkHtml: certificateUrl ? `<a href="${escapeHtml(certificateUrl)}">Download warranty certificate</a>` : "Warranty certificate is not available yet.",
+    manualLinkHtml: manualUrl ? `<a href="${escapeHtml(manualUrl)}">Download owner manual</a>` : "Owner manual is not available.",
+    auditorLinkHtml: `<a href="${escapeHtml(auditorUrl)}">Open auditor workspace</a>`,
+    statusLink: statusUrl,
+    certificateLink: certificateUrl,
+    manualLink: manualUrl,
+    auditorLink: auditorUrl,
+    customerWarrantyStatusLinkHtml: `<a href="${escapeHtml(statusUrl)}">Check warranty status</a>`,
+    warrantyCertificateDownloadLinkHtml: certificateUrl ? `<a href="${escapeHtml(certificateUrl)}">Download warranty certificate</a>` : "Warranty certificate is not available yet.",
+    ownerManualDownloadLinkHtml: manualUrl ? `<a href="${escapeHtml(manualUrl)}">Download owner manual</a>` : "Owner manual is not available.",
+    baseUrl,
+  };
+}
+
+function renderSmtpTemplate(db, templateKey, variables, extra = {}) {
+  const templates = normalizeSmtpTemplates(db.settings?.smtp?.templates);
+  const template = templates[templateKey] || templates.activationCreatedCustomer;
+  return {
+    subject: renderMailTemplate(template.subject, variables, extra),
+    text: renderMailTemplate(template.text, variables, extra),
+    html: renderMailTemplate(template.html, variables, { html: true, ...extra }),
   };
 }
 
@@ -815,112 +972,18 @@ async function sendAppMail(db, { to, subject, text, html, replyTo }) {
   return { ok: true };
 }
 
-function mailActivationCustomerSubject(activation) {
-  return `Warranty request received - ${activation.id}`;
-}
-
-function mailActivationCustomerText(db, activation) {
-  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
-  return [
-    `Hello ${activation.customer?.name || "Customer"},`,
-    "",
-    `Your warranty activation request has been received.`,
-    `Activation ID: ${activation.id}`,
-    `Vehicle: ${activation.vin}`,
-    `Status: ${activation.status}`,
-    "",
-    `Track your request here: ${baseUrl}/status`,
-    "",
-    "If you did not submit this request, please contact support.",
-  ].join("\n");
-}
-
-function mailActivationCustomerHtml(db, activation) {
-  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
-  return `
-    <p>Hello ${escapeHtml(activation.customer?.name || "Customer")},</p>
-    <p>Your warranty activation request has been received.</p>
-    <ul>
-      <li><strong>Activation ID:</strong> ${escapeHtml(activation.id)}</li>
-      <li><strong>Vehicle:</strong> ${escapeHtml(activation.vin)}</li>
-      <li><strong>Status:</strong> ${escapeHtml(activation.status)}</li>
-    </ul>
-    <p><a href="${escapeHtml(`${baseUrl}/status`)}">Track your request</a></p>
-  `;
-}
-
-function mailActivationAuditorSubject(activation) {
-  return `New warranty activation for review - ${activation.id}`;
-}
-
-function mailActivationAuditorText(db, activation) {
-  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
-  return [
-    "A new warranty activation is ready for review.",
-    "",
-    `Activation ID: ${activation.id}`,
-    `Customer: ${activation.customer?.name || ""}`,
-    `Phone: ${activation.customer?.phone || ""}`,
-    `Email: ${activation.customer?.email || ""}`,
-    `VIN: ${activation.vin}`,
-    "",
-    `Open the auditor page: ${baseUrl}/auditor`,
-  ].join("\n");
-}
-
-function mailActivationAuditorHtml(db, activation) {
-  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
-  return `
-    <p>A new warranty activation is ready for review.</p>
-    <ul>
-      <li><strong>Activation ID:</strong> ${escapeHtml(activation.id)}</li>
-      <li><strong>Customer:</strong> ${escapeHtml(activation.customer?.name || "")}</li>
-      <li><strong>Phone:</strong> ${escapeHtml(activation.customer?.phone || "")}</li>
-      <li><strong>Email:</strong> ${escapeHtml(activation.customer?.email || "")}</li>
-      <li><strong>VIN:</strong> ${escapeHtml(activation.vin)}</li>
-    </ul>
-    <p><a href="${escapeHtml(`${baseUrl}/auditor`)}">Open auditor workspace</a></p>
-  `;
-}
-
-function mailActivationDecisionSubject(activation, decision) {
-  return `Warranty activation ${decision} - ${activation.id}`;
-}
-
-function mailActivationDecisionText(db, activation, decision) {
-  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
-  return [
-    `Your warranty activation request has been ${decision}.`,
-    "",
-    `Activation ID: ${activation.id}`,
-    `Vehicle: ${activation.vin}`,
-    "",
-    `View status: ${baseUrl}/status`,
-  ].join("\n");
-}
-
-function mailActivationDecisionHtml(db, activation, decision) {
-  const baseUrl = db.settings?.publicBaseUrl || PUBLIC_BASE_URL;
-  return `
-    <p>Your warranty activation request has been <strong>${escapeHtml(decision)}</strong>.</p>
-    <ul>
-      <li><strong>Activation ID:</strong> ${escapeHtml(activation.id)}</li>
-      <li><strong>Vehicle:</strong> ${escapeHtml(activation.vin)}</li>
-    </ul>
-    <p><a href="${escapeHtml(`${baseUrl}/status`)}">View status</a></p>
-  `;
-}
-
 async function notifyActivationCreated(db, activation) {
+  const customerTemplate = renderSmtpTemplate(db, "activationCreatedCustomer", buildMailVariables(db, activation));
+  const auditorTemplate = renderSmtpTemplate(db, "activationCreatedAuditor", buildMailVariables(db, activation));
   const tasks = [];
   if (activation.customer?.email) {
     tasks.push({
       target: "customer",
       promise: sendAppMail(db, {
         to: activation.customer.email,
-        subject: mailActivationCustomerSubject(activation),
-        text: mailActivationCustomerText(db, activation),
-        html: mailActivationCustomerHtml(db, activation),
+        subject: customerTemplate.subject,
+        text: customerTemplate.text,
+        html: customerTemplate.html,
       }),
     });
   }
@@ -930,9 +993,9 @@ async function notifyActivationCreated(db, activation) {
       target: "auditor",
       promise: sendAppMail(db, {
         to: auditorRecipients,
-        subject: mailActivationAuditorSubject(activation),
-        text: mailActivationAuditorText(db, activation),
-        html: mailActivationAuditorHtml(db, activation),
+        subject: auditorTemplate.subject,
+        text: auditorTemplate.text,
+        html: auditorTemplate.html,
       }),
     });
   }
@@ -953,11 +1016,16 @@ async function notifyActivationCreated(db, activation) {
 
 async function notifyActivationDecision(db, activation, decision) {
   if (!activation.customer?.email) return { skipped: true, reason: "no_customer_email" };
+  const decisionLabel = decision === "approved" ? "approved" : "rejected";
+  const template = renderSmtpTemplate(db, "activationDecisionCustomer", buildMailVariables(db, activation, {
+    decision,
+    decisionLabel,
+  }));
   return sendAppMail(db, {
     to: activation.customer.email,
-    subject: mailActivationDecisionSubject(activation, decision),
-    text: mailActivationDecisionText(db, activation, decision),
-    html: mailActivationDecisionHtml(db, activation, decision),
+    subject: template.subject,
+    text: template.text,
+    html: template.html,
   });
 }
 
@@ -1896,6 +1964,7 @@ async function handleApi(req, res, url) {
       replyTo: String(payload.replyTo || "").trim(),
       auditorRecipients: String(payload.auditorRecipients || "").trim(),
       testRecipient: String(payload.testRecipient || "").trim(),
+      templates: normalizeSmtpTemplates(payload.templates || db.settings.smtp?.templates),
       updatedAt: nowIso(),
     };
     log(db, "admin", "smtp_settings_updated", { enabled: db.settings.smtp.enabled, host: db.settings.smtp.host, port: db.settings.smtp.port });
