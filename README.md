@@ -62,6 +62,17 @@ Open:
 http://localhost:3000
 ```
 
+## Fresh Clone Setup
+
+On a new machine, the shortest path is:
+
+1. Clone the repo from GitHub.
+2. Run `npm install`.
+3. Copy `.env.example` to `.env` and fill in the real values.
+4. Start the app with `npm start`.
+
+If you want it to run as a service on Ubuntu, use the files in `deploy/` as the base and adjust the paths for the target machine.
+
 Default MVP staff keys:
 
 - Admin: `admin123`
