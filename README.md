@@ -67,9 +67,14 @@ http://localhost:3000
 On a new machine, the shortest path is:
 
 1. Clone the repo from GitHub.
-2. Run `npm install`.
-3. Copy `.env.example` to `.env` and fill in the real values.
-4. Start the app with `npm start`.
+2. Run the installer:
+
+```bash
+bash scripts/install-wam.sh
+```
+
+3. Answer the prompts for Funnel, public URL, WhatsApp number, PostgreSQL, Tesseract, and service setup.
+4. Start the app with `npm start` if you did not enable the service.
 
 If you want it to run as a service on Ubuntu, use the files in `deploy/` as the base and adjust the paths for the target machine.
 
